@@ -226,7 +226,7 @@ fn field_boxes() -> [(i32, i32, i32, i32, i32, &'static str); 8] {
         (WEIGHT, 28, 242, 110, 32, "lb"),
         (BUY, 28, 338, 152, 32, "$"),
         (TARGET, 190, 338, 152, 32, "%"),
-        (CUSTOM_COST, 190, 280, 152, 32, "$"),
+        (CUSTOM_COST, 190, 282, 148, 28, "$"),
     ]
 }
 
@@ -410,9 +410,9 @@ impl App {
                 Kind::Button,
                 "Increase billable weight",
                 114,
-                242,
-                22,
-                16,
+                243,
+                21,
+                15,
             )?;
             a.add(
                 WEIGHT_DOWN,
@@ -420,14 +420,14 @@ impl App {
                 "Decrease billable weight",
                 114,
                 258,
-                22,
-                16,
+                21,
+                15,
             )?;
             a.add(0, Kind::Label, "Shipping Method", 146, 222, 196, 19)?;
             a.add(MEDIA, Kind::Button, "USPS Media Mail", 146, 242, 196, 32)?;
-            a.add(0, Kind::Heading, "Shipping cost", 28, 283, 150, 26)?;
-            a.add(SHIPPING, Kind::Value, "", 190, 283, 152, 26)?;
-            a.add(CUSTOM_COST, Kind::Edit, "0", 227, 285, 107, 22)?;
+            a.add(0, Kind::Heading, "Shipping cost", 39, 285, 140, 22)?;
+            a.add(SHIPPING, Kind::Value, "", 190, 285, 141, 22)?;
+            a.add(CUSTOM_COST, Kind::Edit, "0", 224, 285, 106, 22)?;
             for (id, label, initial, x) in [
                 (BUY, "Buy Cost", "", 28),
                 (TARGET, "Target ROI", "100", 190),
@@ -877,6 +877,7 @@ impl App {
                 FillRect(dc, &self.rect(388, y, 272, 1), divider);
             }
             DeleteObject(divider);
+            round(dc, self.rect(28, 278, 314, 36), p.stamp, p.stamp, radius);
             let focus = GetFocus();
             for (id, x, y, width, height, unit) in field_boxes() {
                 if id == CUSTOM_COST && !self.custom {
@@ -885,7 +886,7 @@ impl App {
                 let border = if focus == self.handle(id) {
                     p.focus
                 } else {
-                    p.field
+                    p.line
                 };
                 round(
                     dc,
@@ -921,7 +922,10 @@ impl App {
                 Some(c) if matches!(c.kind, Kind::Edit) => (p.text, p.field, self.brushes[2]),
                 Some(c) if matches!(c.kind, Kind::Title) => (p.text, p.bg, self.brushes[0]),
                 Some(c) if matches!(c.kind, Kind::RateLabel) => (p.muted, p.stamp, self.brushes[4]),
-                Some(c) if matches!(c.kind, Kind::NetLabel) => (p.text, p.stamp, self.brushes[4]),
+                Some(c) if matches!(c.kind, Kind::NetLabel | Kind::Heading) => {
+                    (p.text, p.stamp, self.brushes[4])
+                }
+                Some(c) if matches!(c.kind, Kind::Value) => (p.net, p.stamp, self.brushes[4]),
                 Some(c) if matches!(c.kind, Kind::RateValue | Kind::Net) => {
                     (self.tone(c.id), p.stamp, self.brushes[4])
                 }
@@ -934,7 +938,7 @@ impl App {
                     (fg, p.stat, self.brushes[3])
                 }
                 Some(c) => {
-                    let fg = if matches!(c.kind, Kind::Label | Kind::Header | Kind::Heading) {
+                    let fg = if matches!(c.kind, Kind::Label | Kind::Header) {
                         p.muted
                     } else {
                         self.tone(c.id)
@@ -1024,17 +1028,7 @@ impl App {
             } else {
                 p.line
             };
-            round(
-                d.hDC,
-                d.rcItem,
-                bg,
-                if id == MEDIA && d.itemState & ODS_FOCUS == 0 {
-                    p.field
-                } else {
-                    border
-                },
-                self.scale(10),
-            );
+            round(d.hDC, d.rcItem, bg, border, self.scale(10));
             let mut r = d.rcItem;
             if d.itemState & ODS_SELECTED != 0 {
                 r.left += 1;
