@@ -20,7 +20,7 @@ async function main() {
     throw new Error("This updater requires Node.js 18 or newer.");
   }
 
-  const response = await fetch(NOTICE_URL);
+  const response = await fetch(NOTICE_URL, { signal: AbortSignal.timeout(30000) });
 
   if (!response.ok) {
     throw new Error(`USPS Notice 123 request failed with HTTP ${response.status}.`);
@@ -28,7 +28,23 @@ async function main() {
 
   const html = await response.text();
   const effectiveDate = extractEffectiveDate(html);
+  // Notice 123 can be posted before its effective date. Never activate it early.
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date());
+  const effective = dateKey(effectiveDate);
+  if (effective > today) {
+    console.log("USPS Notice 123 is not effective until " + effectiveDate + "; retaining current rates.");
+    return;
+  }
+  if (fs.existsSync(RATES_JSON_FILE)) {
+    const existing = JSON.parse(fs.readFileSync(RATES_JSON_FILE, "utf8"));
+    if (effective < dateKey(existing.effectiveDate)) {
+      throw new Error("Refusing to replace the existing USPS table with an older effective date.");
+    }
+  }
   const rates = extractRetailMediaMailRates(html);
+  validateRates(rates);
   const nextFile = renderRatesFile({
     sourceUrl: NOTICE_URL,
     effectiveDate,
@@ -56,6 +72,32 @@ async function main() {
   console.log(`Updated USPS Media Mail rates: ${effectiveDate}.`);
 }
 
+function dateKey(value) {
+  const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const match = /^([A-Za-z]+) (\d{1,2}), (\d{4})$/.exec(value);
+  if (!match || !months.includes(match[1])) throw new Error("Invalid USPS effective date");
+  const day = Number(match[2]);
+  const month = months.indexOf(match[1]);
+  const year = Number(match[3]);
+  const date = new Date(Date.UTC(year,month,day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day) {
+    throw new Error("Invalid USPS effective date");
+  }
+  return date.toISOString().slice(0,10);
+}
+
+function validateRates(rates) {
+  if (!Array.isArray(rates) || rates.length !== EXPECTED_MAX_WEIGHT) {
+    throw new Error("Expected 70 USPS Media Mail rates.");
+  }
+  for (let i=0;i<rates.length;i++) {
+    const r=rates[i];
+    if (!Number.isFinite(r) || r<=0 || r>=1000 || Math.abs(r*100-Math.round(r*100))>=1e-7
+        || (i>0 && r<rates[i-1])) {
+      throw new Error("Invalid USPS Media Mail rate for " + (i+1) + " lb.");
+    }
+  }
+}
 function extractEffectiveDate(html) {
   const pageText = toText(html);
   const match = pageText.match(/Notice 123\s*[^\w]+\s*Effective\s+([A-Z][a-z]+\s+\d{1,2},\s+\d{4})/);
@@ -87,7 +129,11 @@ function extractRetailMediaMailRates(html) {
   let match;
 
   while ((match = rowPattern.exec(mediaMailHtml))) {
-    ratesByWeight.set(Number(match[1]), Number(match[2]));
+    const weight = Number(match[1]);
+    if (weight < 1 || weight > EXPECTED_MAX_WEIGHT || ratesByWeight.has(weight)) {
+      throw new Error("Unexpected or duplicate Media Mail weight: " + weight);
+    }
+    ratesByWeight.set(weight, Number(match[2]));
   }
 
   const rates = [];
@@ -188,6 +234,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  dateKey, validateRates, extractRetailMediaMailRates,
   decodeHtmlEntities,
   renderRatesFile,
   renderRatesJson,

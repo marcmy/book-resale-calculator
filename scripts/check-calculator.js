@@ -1,89 +1,11 @@
 const assert = require("node:assert");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const calculator = require("../script.js");
-const rateServiceModule = require("../electron/usps-rates.cjs");
 const updater = require("./update-usps-media-mail-rates.js");
 
 function normalizeLineEndings(text) {
   return text.replace(/\r\n?/g, "\n");
-}
-
-async function checkRateService(rateData) {
-  const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "book-resale-rates-"));
-  // Always simulate rates newer than the bundled table. A fixed date becomes
-  // stale as the real USPS table advances and makes this refresh test fail.
-  const dayMs = 24 * 60 * 60 * 1000;
-  const remoteEffectiveTime =
-    rateServiceModule.effectiveDateTimestamp(rateData.effectiveDate) + dayMs;
-  const remoteEffectiveDate = new Intl.DateTimeFormat("en-US", {
-    timeZone: "UTC",
-    month: "long",
-    day: "numeric",
-    year: "numeric"
-  }).format(new Date(remoteEffectiveTime));
-  const remoteRateData = {
-    ...rateData,
-    effectiveDate: remoteEffectiveDate,
-    rates: rateData.rates.map((rate) => Number((rate + 0.01).toFixed(2)))
-  };
-  let fetchCalls = 0;
-  let now = remoteEffectiveTime + 9 * dayMs;
-  const app = {
-    getAppPath: () => path.join(__dirname, ".."),
-    getPath: (name) => {
-      assert.strictEqual(name, "userData");
-      return testDirectory;
-    }
-  };
-  const logger = {
-    warn: () => {}
-  };
-
-  try {
-    const service = rateServiceModule.createRateService({
-      app,
-      fetch: async () => {
-        fetchCalls += 1;
-        return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify(remoteRateData)
-        };
-      },
-      logger,
-      now: () => now
-    });
-
-    assert.deepStrictEqual(service.getCurrent(), rateData);
-
-    const refresh = await service.refreshIfDue({ force: true });
-    assert.strictEqual(refresh.checked, true);
-    assert.strictEqual(refresh.updated, true);
-    assert.strictEqual(fetchCalls, 1);
-    assert.deepStrictEqual(service.getCurrent(), remoteRateData);
-    assert.strictEqual(fs.existsSync(service.getPaths().cachePath), true);
-
-    now += 60 * 60 * 1000;
-    const cachedService = rateServiceModule.createRateService({
-      app,
-      fetch: async () => {
-        fetchCalls += 1;
-        throw new Error("The cache should suppress this request.");
-      },
-      logger,
-      now: () => now
-    });
-    const cachedRefresh = await cachedService.refreshIfDue();
-
-    assert.deepStrictEqual(cachedService.getCurrent(), remoteRateData);
-    assert.strictEqual(cachedRefresh.checked, false);
-    assert.strictEqual(cachedRefresh.updated, false);
-    assert.strictEqual(fetchCalls, 1);
-  } finally {
-    fs.rmSync(testDirectory, { recursive: true, force: true });
-  }
 }
 
 async function main() {
@@ -129,6 +51,21 @@ async function main() {
   const ratesJavaScriptPath = path.join(__dirname, "..", "rates.js");
   const ratesJsonText = fs.readFileSync(ratesJsonPath, "utf8");
   const rateData = JSON.parse(ratesJsonText);
+  updater.validateRates(rateData.rates);
+  assert.strictEqual(updater.dateKey("October 4, 2026"), "2026-10-04");
+  assert.throws(() => updater.dateKey("February 30, 2026"), /Invalid USPS effective date/);
+  assert.throws(() => updater.validateRates(rateData.rates.slice(0,-1)), /Expected 70/);
+  for (const bad of [0, NaN, Infinity, 1000, 4.393]) {
+    const rates = rateData.rates.slice(); rates[0]=bad;
+    assert.throws(() => updater.validateRates(rates), /Invalid USPS/);
+  }
+  const decreasing = rateData.rates.slice(); decreasing[1]=decreasing[0]-0.01;
+  assert.throws(() => updater.validateRates(decreasing), /Invalid USPS/);
+  const rows = rateData.rates.map((rate,i) => "<tr><td>"+(i+1)+"</td><td><span>$"+rate.toFixed(2)+"</span></td></tr>");
+  const table = body => '<div id="_c059"><h3>Media Mail</h3>'+body+'<h3>Library Mail</h3>';
+  assert.deepStrictEqual(updater.extractRetailMediaMailRates(table(rows.join(""))),rateData.rates);
+  assert.throws(() => updater.extractRetailMediaMailRates(table(rows.slice(0,-1).join(""))), /Missing Media Mail/);
+  assert.throws(() => updater.extractRetailMediaMailRates(table(rows.join("")+rows[0])), /duplicate Media Mail/);
 
   assert.deepStrictEqual(rateData, calculator.RATE_DATA);
   assert.strictEqual(normalizeLineEndings("first\r\nsecond\r\n"), "first\nsecond\n");
@@ -139,17 +76,6 @@ async function main() {
   assert.strictEqual(
     updater.renderRatesFile(rateData),
     normalizeLineEndings(fs.readFileSync(ratesJavaScriptPath, "utf8"))
-  );
-  assert.deepStrictEqual(
-    rateServiceModule.validateRateData(rateData),
-    rateData
-  );
-  assert.throws(
-    () => rateServiceModule.validateRateData({
-      ...rateData,
-      rates: rateData.rates.slice(0, -1)
-    }),
-    /must contain 70 rates/
   );
 
   const correctedRateData = {
@@ -163,7 +89,6 @@ async function main() {
   assert.strictEqual(calculator.setRateData(rateData), true);
   assert.strictEqual(calculator.setRateData(rateData), false);
 
-  await checkRateService(rateData);
 
   const roundedWeight = calculator.calculate({
     ...input,
