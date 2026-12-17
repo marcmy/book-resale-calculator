@@ -12,8 +12,11 @@ on:
   pull_request:
     paths:
       - ".github/workflows/build-release.yml"
-      - "package.json"
-      - "package-lock.json"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "src/**"
+      - "scripts/update-usps-media-mail-rates.js"
       - "index.html"
       - "styles.css"
       - "script.js"
@@ -21,7 +24,6 @@ on:
       - "rates.json"
       - "build/icon.ico"
       - "build/source-icon.png"
-      - "electron/**"
       - "scripts/check-calculator.js"
   push:
     branches:
@@ -42,8 +44,6 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: false
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,29 +51,45 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
-          cache: npm
+          node-version: 24
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
 
       - name: Determine package version
         id: meta
         shell: pwsh
         run: |
-          $version = node -p "require('./package.json').version"
+          $metadata = cargo +stable metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = $metadata.packages[0].version
           if ([string]::IsNullOrWhiteSpace($version)) {
-            throw "package.json version is empty."
+            throw "Cargo package version is empty."
           }
 
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Check browser calculator and USPS updater
+        run: node scripts/check-calculator.js
 
-      - name: Run calculator checks
-        run: npm run check
+      - name: Check Rust formatting
+        run: cargo +stable fmt --all -- --check
+
+      - name: Lint native calculator
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      - name: Run native calculator tests
+        run: cargo +stable test --locked
 
       - name: Build portable Windows executable
-        run: npm run build:win -- --publish never
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          cargo +stable build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/book-resale-calculator.exe "dist/BookResaleCalculator-$env:VERSION-Windows-x64.exe"
 
       - name: Verify and checksum portable executable
         shell: pwsh

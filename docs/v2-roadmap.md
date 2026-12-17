@@ -4,7 +4,7 @@ The v1 release stays as a static browser calculator.
 
 v2 is the path for:
 
-- A Windows desktop app build.
+- A native Rust Windows desktop app build.
 - A compact local calculator UI that avoids unnecessary form width.
 - Auto, light, and dark theme controls.
 - USPS Media Mail rate updates.

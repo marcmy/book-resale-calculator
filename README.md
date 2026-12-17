@@ -1,47 +1,49 @@
-<img width="383" height="356" alt="image" src="https://github.com/user-attachments/assets/828fd8a6-11cb-471f-a599-839f8f604bbd" />
-
 # Book Resale Calculator
 
-A small standalone calculator for quick book resale math.
+A lightweight standalone calculator for quick book resale math. The Windows desktop application is now written in native Rust with Win32 controls and WinHTTP: no Electron, Node.js, WebView2, installer, or additional runtime is required.
 
-Open `index.html` in a browser and enter:
+Download the portable Windows EXE from [Releases](https://github.com/marcmy/book-resale-calculator/releases), place it wherever you prefer, and run it. The static browser version is still available: open `index.html` in your browser.
 
-- Asking price
-- Percentage fee and fixed fee
-- Shipping materials fee
-- Billable shipping weight in whole pounds
-- Optional buy cost and target ROI
-- Auto, light, and dark themes
+## Features
 
-The shipping table uses USPS Media Mail retail rates from Notice 123. Any fraction of a pound is rounded up to the next billable pound.
+- Asking price, referral fee, variable closing fee, shipping materials, and billable weight.
+- USPS Media Mail or custom shipping, with live fee, profit, and ROI calculations.
+- Optional buy cost, target ROI, maximum buy price, and clipboard summary.
+- Auto (Windows app theme), light, and dark themes; reset to defaults.
+- Built-in USPS rates for offline use, cached updates, and background rate refresh.
 
 ## Rate updates
 
-USPS Media Mail rates live in `rates.json`, with `rates.js` providing the same bundled data to the browser version. The GitHub Actions workflow in `.github/workflows/update-usps-rates.yml` checks the official USPS Notice 123 page every Monday and commits both files when rates change.
+The bundled USPS Media Mail retail rates come from `rates.json` and the browser version uses the matching `rates.js`. The scheduled GitHub Actions updater checks official USPS Notice 123 every Monday. The native app checks the repository's public rate feed in the background, at most once every 24 hours after a successful check, retrying hourly if offline. It validates the date, source and all 70 prices, rejects older/invalid rates, and uses the last valid cache or bundled data offline. A rate update does not require an app update.
 
-The portable desktop app checks the repository's `rates.json` feed in the background at most once every 24 hours. It validates and caches newer rates locally, updates an open calculator immediately, and falls back to the last valid cached or bundled rates when offline. Rate changes do not require downloading a new app version.
+Native settings and the rate cache live under `%APPDATA%\Book Resale Calculator Native`. The previous Electron cache is read when available; the old profile is not modified. Choose your theme once in the native app (Electron's Chromium localStorage theme is not imported). The optional `BRC_USER_DATA_DIR` environment variable points to an isolated directory for testing.
 
-Run the updater locally with:
+The desktop app never asks for seller credentials or calls marketplace APIs; its sole network request is the public rate feed.
 
-```bash
+## Build and test
+
+On Windows, install the stable Rust MSVC toolchain and Visual Studio Build Tools with the Windows SDK. Then run:
+
+```powershell
+cargo test --locked
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
+```
+
+The executable is `target/release/book-resale-calculator.exe`. To test the portable window and its live controls without modifying user data:
+
+```powershell
+$env:BRC_SMOKE_TEST = '1'
+Start-Process .\target\release\book-resale-calculator.exe -Wait
+Remove-Item Env:BRC_SMOKE_TEST
+```
+
+Node.js is needed only to maintain/check the static browser version and scheduled rate scraper, never by the Windows app.
+
+```powershell
+node scripts/check-calculator.js
 node scripts/update-usps-media-mail-rates.js
 ```
 
-## Desktop app
-
-The v2 branch runs in Electron:
-
-```bash
-npm install
-npm start
-```
-
-The desktop app does not ask for seller account credentials or call marketplace APIs. Its only background request downloads the public USPS rate data maintained in this repository.
-
-Build the standalone Windows executable with:
-
-```bash
-npm run build:win
-```
-
-The generated EXE is portable: it does not install the app, create Start menu entries, or require an `_internal` folder. Download it, place it wherever you prefer, and run it directly.
+See [native benchmarks](docs/native-benchmarks.md) for the initial measurements.
