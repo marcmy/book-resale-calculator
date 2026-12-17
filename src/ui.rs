@@ -14,10 +14,10 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
     System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Registry::*},
-    UI::{Controls::*, HiDpi::*, WindowsAndMessaging::*},
+    UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
 };
 const W: i32 = 760;
-const H: i32 = 590;
+const H: i32 = 660;
 const SELL: i32 = 101;
 const MATERIALS: i32 = 102;
 const PERCENT: i32 = 103;
@@ -113,6 +113,10 @@ struct Palette {
     muted: u32,
     accent: u32,
     accent_text: u32,
+    stat: u32,
+    stamp: u32,
+    net: u32,
+    focus: u32,
     line: u32,
     bad: u32,
     warn: u32,
@@ -127,7 +131,11 @@ impl Palette {
                 text: rgb(244, 246, 243),
                 muted: rgb(174, 184, 173),
                 accent: rgb(82, 183, 136),
-                accent_text: rgb(9, 38, 25),
+                accent_text: rgb(255, 255, 255),
+                stat: rgb(23, 26, 23),
+                stamp: rgb(37, 50, 37),
+                net: rgb(148, 210, 189),
+                focus: rgb(122, 162, 255),
                 line: rgb(58, 64, 58),
                 bad: rgb(255, 122, 144),
                 warn: rgb(255, 200, 87),
@@ -141,6 +149,10 @@ impl Palette {
                 muted: rgb(96, 112, 137),
                 accent: rgb(22, 116, 71),
                 accent_text: rgb(255, 255, 255),
+                stat: rgb(251, 252, 254),
+                stamp: rgb(238, 248, 241),
+                net: rgb(16, 93, 56),
+                focus: rgb(37, 99, 235),
                 line: rgb(216, 222, 232),
                 bad: rgb(180, 35, 74),
                 warn: rgb(168, 95, 0),
@@ -158,6 +170,13 @@ enum Kind {
     Edit,
     Button,
     Header,
+    RateLabel,
+    RateValue,
+    Legend,
+    Kicker,
+    StatLabel,
+    WeightLabel,
+    StatValue,
 }
 #[derive(Clone, Copy)]
 struct Control {
@@ -173,8 +192,8 @@ struct App {
     hwnd: HWND,
     controls: Vec<Control>,
     by_id: HashMap<i32, HWND>,
-    fonts: [HFONT; 5],
-    brushes: [HBRUSH; 3],
+    fonts: [HFONT; 7],
+    brushes: [HBRUSH; 5],
     dpi: u32,
     ox: i32,
     oy: i32,
@@ -188,6 +207,144 @@ struct App {
     result: ResultData,
     smoke: bool,
 }
+fn field_insets(id: i32) -> (i32, i32) {
+    match id {
+        SELL | MATERIALS | FIXED | BUY | CUSTOM_COST => (37, 8),
+        PERCENT | WEIGHT | TARGET => (10, 29),
+        _ => (10, 8),
+    }
+}
+fn field_boxes(custom: bool) -> [(i32, i32, i32, i32, i32, &'static str); 8] {
+    let shift = if custom { 68 } else { 0 };
+    [
+        (SELL, 28, 203, 156, 38, "$"),
+        (MATERIALS, 196, 203, 150, 38, "$"),
+        (PERCENT, 28, 275, 156, 38, "%"),
+        (FIXED, 196, 275, 150, 38, "$"),
+        (WEIGHT, 28, 347, 96, 38, "lb"),
+        (BUY, 28, 419 + shift, 156, 38, "$"),
+        (TARGET, 196, 419 + shift, 150, 38, "%"),
+        (CUSTOM_COST, 28, 419, 318, 38, "$"),
+    ]
+}
+unsafe fn round(dc: HDC, r: RECT, fill: u32, border: u32, radius: i32) {
+    unsafe {
+        let brush = CreateSolidBrush(fill);
+        let pen = CreatePen(PS_SOLID, 1, border);
+        let old_b = SelectObject(dc, brush);
+        let old_p = SelectObject(dc, pen);
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+        SelectObject(dc, old_p);
+        SelectObject(dc, old_b);
+        DeleteObject(pen);
+        DeleteObject(brush);
+    }
+}
+unsafe fn draw_label(dc: HDC, r: RECT, label: &str, font: HFONT, fg: u32, flags: u32) {
+    unsafe {
+        let old = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, fg);
+        let mut rect = r;
+        let mut s = w(label);
+        DrawTextW(
+            dc,
+            s.as_mut_ptr(),
+            -1,
+            &mut rect,
+            flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+        );
+        SelectObject(dc, old);
+    }
+}
+#[derive(Clone, Copy)]
+struct PaintFallback {
+    palette: Palette,
+    brushes: [HBRUSH; 5],
+    fonts: [HFONT; 7],
+    dpi: u32,
+}
+thread_local! {static PAINT: std::cell::Cell<Option<PaintFallback>>=const{std::cell::Cell::new(None)};}
+unsafe fn fallback_color(dc: HDC, child: HWND, msg: u32) -> Option<LRESULT> {
+    PAINT.with(|p| p.get()).map(|p| unsafe {
+        let (fg, bg, brush) =
+            if msg == WM_CTLCOLOREDIT || (SELL..=TARGET).contains(&GetDlgCtrlID(child)) {
+                (p.palette.text, p.palette.field, p.brushes[2])
+            } else {
+                (p.palette.text, p.palette.panel, p.brushes[1])
+            };
+        SetTextColor(dc, fg);
+        SetBkColor(dc, bg);
+        SetBkMode(dc, OPAQUE as i32);
+        brush as isize
+    })
+}
+unsafe fn shipping_menu(hwnd: HWND) {
+    let Some((button, custom)) =
+        APP.with(|s| s.borrow().as_ref().map(|a| (a.handle(MEDIA), a.custom)))
+    else {
+        return;
+    };
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        let Some(p) = PAINT.with(|p| p.get()) else {
+            DestroyMenu(menu);
+            return;
+        };
+        let info = MENUINFO {
+            cbSize: std::mem::size_of::<MENUINFO>() as u32,
+            fMask: MIM_BACKGROUND,
+            hbrBack: p.brushes[2],
+            ..Default::default()
+        };
+        SetMenuInfo(menu, &info);
+        for (idx, (id, label)) in [(MEDIA, "USPS Media Mail"), (CUSTOM, "Custom")]
+            .into_iter()
+            .enumerate()
+        {
+            let mut title = w(label);
+            let item = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_STATE,
+                fType: MFT_OWNERDRAW,
+                wID: id as u32,
+                fState: if (id == CUSTOM) == custom {
+                    MFS_CHECKED
+                } else {
+                    MFS_UNCHECKED
+                },
+                dwTypeData: title.as_mut_ptr(),
+                cch: (title.len() - 1) as u32,
+                ..Default::default()
+            };
+            InsertMenuItemW(menu, idx as u32, 1, &item);
+        }
+        let mut r = RECT::default();
+        GetWindowRect(button, &mut r);
+        let selected = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN,
+            r.left,
+            r.bottom,
+            0,
+            hwnd,
+            null(),
+        ) as i32;
+        DestroyMenu(menu);
+        if selected == MEDIA || selected == CUSTOM {
+            APP.with(|s| {
+                if let Some(a) = s.borrow_mut().as_mut() {
+                    a.set_shipping_mode(selected == CUSTOM);
+                    a.render();
+                }
+            });
+        }
+    }
+}
+
 impl App {
     unsafe fn new(hwnd: HWND, smoke: bool) -> Option<Self> {
         unsafe {
@@ -202,8 +359,8 @@ impl App {
                 hwnd,
                 controls: Vec::new(),
                 by_id: HashMap::new(),
-                fonts: [null_mut(); 5],
-                brushes: [null_mut(); 3],
+                fonts: [null_mut(); 7],
+                brushes: [null_mut(); 5],
                 dpi: GetDpiForWindow(hwnd).max(96),
                 ox: 0,
                 oy: 0,
@@ -218,72 +375,98 @@ impl App {
                 smoke,
             };
             a.make_resources();
-            a.add(0, Kind::Title, "Book Resale Calculator", 20, 15, 430, 36)?;
-            a.add(0, Kind::Header, "Theme", 478, 12, 72, 20)?;
-            a.add(AUTO, Kind::Button, "Auto", 478, 32, 82, 30)?;
-            a.add(LIGHT, Kind::Button, "Light", 566, 32, 82, 30)?;
-            a.add(DARK, Kind::Button, "Dark", 654, 32, 82, 30)?;
-            a.add(0, Kind::Header, "USPS Media Mail", 20, 54, 155, 22)?;
-            a.add(DATE, Kind::Header, "", 177, 54, 284, 22)?;
-            a.add(0, Kind::Heading, "Inputs", 35, 96, 300, 28)?;
-            let fields = [
-                (SELL, "Asking price ($)", "100.00", 35, 139),
-                (MATERIALS, "Shipping materials ($)", "0.50", 210, 139),
-                (PERCENT, "Referral fee (%)", "15", 35, 208),
-                (FIXED, "Variable closing fee ($)", "1.80", 210, 208),
-                (WEIGHT, "Billable weight (lb)", "1", 35, 277),
-                (BUY, "Buy cost ($, optional)", "", 35, 422),
-                (TARGET, "Target ROI (%)", "100", 210, 422),
-            ];
-            for (id, label, initial, x, y) in fields {
-                a.add(0, Kind::Label, label, x, y, 164, 22)?;
-                a.add(id, Kind::Edit, initial, x, y + 25, 164, 32)?;
+            a.add(0, Kind::Title, "Book Resale Calculator", 16, 107, 505, 42)?;
+            a.add(0, Kind::Header, "Theme", 526, 42, 57, 22)?;
+            a.add(AUTO, Kind::Button, "Auto", 584, 34, 50, 32)?;
+            a.add(LIGHT, Kind::Button, "Light", 638, 34, 50, 32)?;
+            a.add(DARK, Kind::Button, "Dark", 692, 34, 48, 32)?;
+            a.add(0, Kind::RateLabel, "USPS Media Mail", 603, 91, 133, 20)?;
+            a.add(DATE, Kind::RateValue, "", 603, 112, 133, 22)?;
+            a.add(0, Kind::Legend, "INPUTS", 35, 150, 58, 19)?;
+            for (id, label, initial, x, y, width) in [
+                (SELL, "Asking Price", "100.00", 28, 181, 156),
+                (MATERIALS, "Shipping Materials", "0.50", 196, 181, 150),
+                (PERCENT, "Referral Fee", "15", 28, 253, 156),
+                (FIXED, "Variable Closing Fee", "1.80", 196, 253, 150),
+                (WEIGHT, "Billable Weight", "1", 28, 325, 96),
+                (BUY, "Buy Cost", "", 28, 397, 156),
+                (TARGET, "Target ROI", "100", 196, 397, 150),
+            ] {
+                a.add(
+                    0,
+                    if id == WEIGHT {
+                        Kind::WeightLabel
+                    } else {
+                        Kind::Label
+                    },
+                    label,
+                    x,
+                    y,
+                    width.max(if id == WEIGHT { 100 } else { 0 }),
+                    20,
+                )?;
+                let (left, right) = field_insets(id);
+                a.add(
+                    id,
+                    Kind::Edit,
+                    initial,
+                    x + left,
+                    y + 31,
+                    width - left - right,
+                    24,
+                )?;
             }
-            a.add(0, Kind::Label, "Shipping method", 35, 346, 330, 22)?;
-            a.add(MEDIA, Kind::Button, "USPS Media Mail", 35, 371, 164, 32)?;
-            a.add(CUSTOM, Kind::Button, "Custom", 210, 371, 164, 32)?;
+            a.add(0, Kind::Label, "Shipping Method", 132, 325, 214, 20)?;
+            a.add(MEDIA, Kind::Button, "USPS Media Mail", 132, 347, 214, 38)?;
             a.add(
                 CUSTOM_LABEL,
                 Kind::Label,
-                "Custom shipping ($)",
-                210,
-                277,
-                164,
-                22,
+                "Custom shipping",
+                28,
+                397,
+                318,
+                20,
             )?;
-            a.add(CUSTOM_COST, Kind::Edit, "0", 210, 302, 164, 32)?;
+            a.add(CUSTOM_COST, Kind::Edit, "0", 65, 428, 273, 24)?;
+            SendMessageW(
+                a.handle(BUY),
+                EM_SETCUEBANNER,
+                0,
+                w("0.00").as_ptr() as isize,
+            );
             a.add(
                 0,
-                Kind::Label,
-                "Fractions of a pound round up.",
-                35,
-                499,
-                330,
-                25,
+                Kind::Kicker,
+                "After fees and shipping",
+                380,
+                182,
+                195,
+                22,
             )?;
-            a.add(0, Kind::Heading, "Net before book cost", 405, 96, 315, 26)?;
-            a.add(NET, Kind::Net, "", 405, 127, 315, 54)?;
+            a.add(0, Kind::Heading, "Net before book cost", 380, 218, 195, 24)?;
+            a.add(NET, Kind::Net, "", 568, 175, 164, 61)?;
             for (id, label, x, y) in [
-                (MAX_BUY, "Max buy at target ROI", 405, 197),
-                (TOTAL, "Total fees and costs", 570, 197),
-                (PROFIT, "Profit after buy cost", 405, 266),
-                (ROI, "ROI after buy cost", 570, 266),
+                (MAX_BUY, "Max buy at target ROI", 390, 276),
+                (TOTAL, "Total fees and costs", 570, 276),
+                (PROFIT, "Profit after buy cost", 390, 354),
+                (ROI, "ROI after buy cost", 570, 354),
             ] {
-                a.add(0, Kind::Label, label, x, y, 158, 21)?;
-                a.add(id, Kind::Value, "", x, y + 23, 158, 31)?;
+                a.add(0, Kind::StatLabel, label, x, y, 155, 20)?;
+                a.add(id, Kind::StatValue, "", x, y + 25, 155, 29)?;
             }
             for (id, label, y) in [
-                (REFERRAL, "Referral fee", 345),
-                (FIXED_OUT, "Variable closing fee", 377),
-                (MATERIALS_OUT, "Shipping materials", 409),
-                (SHIPPING, "Shipping cost", 441),
+                (REFERRAL, "Referral Fee", 435),
+                (FIXED_OUT, "Variable Closing Fee", 475),
+                (MATERIALS_OUT, "Shipping Materials", 515),
+                (SHIPPING, "Shipping cost", 555),
             ] {
-                a.add(0, Kind::Label, label, 405, y, 194, 24)?;
-                a.add(id, Kind::Value, "", 600, y, 120, 26)?;
+                a.add(0, Kind::Heading, label, 390, y, 205, 24)?;
+                a.add(id, Kind::Value, "", 594, y, 127, 24)?;
             }
-            a.add(COPY, Kind::Button, "Copy summary", 405, 491, 174, 38)?;
-            a.add(RESET, Kind::Button, "Reset", 588, 491, 132, 38)?;
-            a.layout();
+            a.add(COPY, Kind::Button, "Copy summary", 380, 594, 264, 40)?;
+            a.add(RESET, Kind::Button, "Reset", 654, 594, 78, 40)?;
+
+            a.set_shipping_mode(false);
             a.render();
             a.apply_title_theme();
             Some(a)
@@ -304,7 +487,7 @@ impl App {
             let (class, style, ex) = match kind {
                 Kind::Edit => (
                     "EDIT",
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32,
                     0,
                 ),
                 Kind::Button => (
@@ -312,6 +495,9 @@ impl App {
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
                     0,
                 ),
+                Kind::Value | Kind::Net | Kind::RateValue | Kind::RateLabel => {
+                    ("STATIC", WS_CHILD | WS_VISIBLE | 0x80 | 2, 0)
+                }
                 _ => ("STATIC", WS_CHILD | WS_VISIBLE | 0x80, 0),
             };
             let hwnd = CreateWindowExW(
@@ -332,6 +518,8 @@ impl App {
                 return None;
             }
             if matches!(kind, Kind::Edit) {
+                SetWindowTheme(hwnd, w("").as_ptr(), w("").as_ptr());
+                SendMessageW(hwnd, EM_SETMARGINS, 3, 0);
                 SendMessageW(hwnd, EM_SETLIMITTEXT, 64, 0);
             }
             self.controls.push(Control {
@@ -365,9 +553,17 @@ impl App {
                     DeleteObject(b);
                 }
             }
-            for (idx, (size, weight)) in [(15, 400), (16, 600), (27, 700), (36, 700), (16, 400)]
-                .into_iter()
-                .enumerate()
+            for (idx, (size, weight)) in [
+                (14, 700),
+                (16, 700),
+                (30, 700),
+                (44, 800),
+                (16, 400),
+                (19, 700),
+                (13, 700),
+            ]
+            .into_iter()
+            .enumerate()
             {
                 self.fonts[idx] = CreateFontW(
                     -self.scale(size),
@@ -390,14 +586,31 @@ impl App {
                 CreateSolidBrush(self.palette.bg),
                 CreateSolidBrush(self.palette.panel),
                 CreateSolidBrush(self.palette.field),
+                CreateSolidBrush(self.palette.stat),
+                CreateSolidBrush(self.palette.stamp),
             ];
+            PAINT.with(|p| {
+                p.set(Some(PaintFallback {
+                    palette: self.palette,
+                    brushes: self.brushes,
+                    fonts: self.fonts,
+                    dpi: self.dpi,
+                }))
+            });
         }
     }
     unsafe fn set_font(&self, h: HWND, k: Kind) {
         unsafe {
             let font = match k {
                 Kind::Title => 2,
-                Kind::Heading | Kind::Value => 1,
+                Kind::Heading | Kind::Value | Kind::RateValue => 1,
+                Kind::StatValue => 5,
+                Kind::StatLabel
+                | Kind::RateLabel
+                | Kind::Legend
+                | Kind::Header
+                | Kind::WeightLabel => 6,
+                Kind::Kicker => 4,
                 Kind::Net => 3,
                 Kind::Edit => 4,
                 _ => 0,
@@ -416,7 +629,20 @@ impl App {
                     c.handle,
                     null_mut(),
                     self.ox + self.scale(c.x),
-                    self.oy + self.scale(c.y),
+                    self.oy
+                        + self.scale(
+                            c.y + if self.custom
+                                && c.x < 360
+                                && c.y >= 397
+                                && c.y <= 452
+                                && c.id != CUSTOM_LABEL
+                                && c.id != CUSTOM_COST
+                            {
+                                68
+                            } else {
+                                0
+                            },
+                        ),
                     self.scale(c.w),
                     self.scale(c.h),
                     SWP_NOZORDER | SWP_NOACTIVATE,
@@ -473,18 +699,33 @@ impl App {
             self.put(MATERIALS_OUT, &calculator::money(r.materials));
             self.put(SHIPPING, &calculator::money(r.shipping));
             self.put(DATE, &self.rates.display_date());
-            for id in [CUSTOM_LABEL, CUSTOM_COST] {
-                ShowWindow(self.handle(id), if self.custom { SW_SHOW } else { SW_HIDE });
-            }
-            for id in [NET, MAX_BUY, PROFIT, MEDIA, CUSTOM] {
+            self.put(
+                MEDIA,
+                if self.custom {
+                    "Custom"
+                } else {
+                    "USPS Media Mail"
+                },
+            );
+
+            for id in [NET, MAX_BUY, PROFIT, MEDIA] {
                 InvalidateRect(self.handle(id), null(), 1);
             }
+        }
+    }
+    unsafe fn set_shipping_mode(&mut self, custom: bool) {
+        unsafe {
+            self.custom = custom;
+            for id in [CUSTOM_LABEL, CUSTOM_COST] {
+                ShowWindow(self.handle(id), if custom { SW_SHOW } else { SW_HIDE });
+            }
+            self.layout();
         }
     }
     unsafe fn reset(&mut self) {
         unsafe {
             let i = Inputs::default();
-            self.custom = false;
+            self.set_shipping_mode(false);
             for (id, val) in [
                 (SELL, i.sell),
                 (PERCENT, i.percent),
@@ -572,8 +813,8 @@ impl App {
             AUTO => self.theme == Theme::Auto,
             LIGHT => self.theme == Theme::Light,
             DARK => self.theme == Theme::Dark,
-            MEDIA => !self.custom,
-            CUSTOM => self.custom,
+            MEDIA => false,
+            CUSTOM => false,
             COPY => true,
             _ => false,
         }
@@ -591,52 +832,84 @@ impl App {
             let mut r = RECT::default();
             GetClientRect(self.hwnd, &mut r);
             FillRect(dc, &r, self.brushes[0]);
-            for rect in [self.rect(20, 84, 369, 468), self.rect(394, 84, 342, 468)] {
-                FillRect(dc, &rect, self.brushes[1]);
+            let p = self.palette;
+            let radius = self.scale(12);
+            round(
+                dc,
+                self.rect(16, 158, 342, if self.custom { 380 } else { 312 }),
+                p.panel,
+                p.line,
+                radius,
+            );
+            round(dc, self.rect(368, 150, 376, 498), p.panel, p.line, radius);
+            round(dc, self.rect(516, 28, 228, 44), p.panel, p.line, radius);
+            round(dc, self.rect(594, 78, 150, 60), p.stamp, p.line, radius);
+            for (x, y) in [(380, 264), (560, 264), (380, 342), (560, 342)] {
+                round(dc, self.rect(x, y, 170, 69), p.stat, p.line, radius);
+            }
+            round(dc, self.rect(380, 423, 352, 160), p.panel, p.line, radius);
+            for y in [251, 463, 503, 543] {
+                let rect = self.rect(380, y, 352, 1);
+                let brush = CreateSolidBrush(p.line);
+                FillRect(dc, &rect, brush);
+                DeleteObject(brush);
+            }
+            let focus = GetFocus();
+            for (id, x, y, width, height, unit) in field_boxes(self.custom) {
+                if id == CUSTOM_COST && !self.custom {
+                    continue;
+                }
+                let border = if focus == self.handle(id) {
+                    p.focus
+                } else {
+                    p.line
+                };
+                round(dc, self.rect(x, y, width, height), p.field, border, radius);
+                let unit_x = if unit == "$" { x + 3 } else { x + width - 30 };
+                draw_label(
+                    dc,
+                    self.rect(unit_x, y, 28, height),
+                    unit,
+                    self.fonts[1],
+                    p.muted,
+                    DT_CENTER,
+                );
             }
         }
     }
     unsafe fn color(&self, dc: HDC, child: HWND) -> LRESULT {
         unsafe {
             let c = self.controls.iter().find(|c| c.handle == child);
+            let p = self.palette;
             let (fg, bg, brush) = match c {
-                Some(c) if matches!(c.kind, Kind::Edit) => {
-                    (self.palette.text, self.palette.field, self.brushes[2])
-                }
-                Some(c) if matches!(c.kind, Kind::Title | Kind::Header) => (
-                    if matches!(c.kind, Kind::Title) {
-                        self.palette.text
+                Some(c) if matches!(c.kind, Kind::Edit) => (p.text, p.field, self.brushes[2]),
+                Some(c) if matches!(c.kind, Kind::Title) => (p.text, p.bg, self.brushes[0]),
+                Some(c) if matches!(c.kind, Kind::RateLabel) => (p.muted, p.stamp, self.brushes[4]),
+                Some(c) if matches!(c.kind, Kind::RateValue) => (p.net, p.stamp, self.brushes[4]),
+                Some(c) if matches!(c.kind, Kind::StatLabel | Kind::StatValue) => {
+                    let fg = if matches!(c.kind, Kind::StatLabel) {
+                        p.muted
                     } else {
-                        self.palette.muted
-                    },
-                    self.palette.bg,
-                    self.brushes[0],
-                ),
+                        self.tone(c.id)
+                    };
+                    (fg, p.stat, self.brushes[3])
+                }
                 Some(c) => {
-                    let tone = match c.id {
-                        NET => Some(self.result.net),
-                        MAX_BUY => Some(self.result.max_buy),
-                        PROFIT => self.result.profit,
-                        _ => None,
-                    };
-                    let fg = if let Some(t) = tone {
-                        if t < 0.0 {
-                            self.palette.bad
-                        } else if t == 0.0 {
-                            self.palette.warn
-                        } else if c.id == NET || c.id == MAX_BUY {
-                            self.palette.accent
-                        } else {
-                            self.palette.text
-                        }
-                    } else if matches!(c.kind, Kind::Label) {
-                        self.palette.muted
+                    let fg = if matches!(
+                        c.kind,
+                        Kind::Label
+                            | Kind::WeightLabel
+                            | Kind::Legend
+                            | Kind::Header
+                            | Kind::Heading
+                    ) {
+                        p.muted
                     } else {
-                        self.palette.text
+                        self.tone(c.id)
                     };
-                    (fg, self.palette.panel, self.brushes[1])
+                    (fg, p.panel, self.brushes[1])
                 }
-                None => (self.palette.text, self.palette.bg, self.brushes[0]),
+                None => (p.text, p.panel, self.brushes[1]),
             };
             SetTextColor(dc, fg);
             SetBkColor(dc, bg);
@@ -644,40 +917,75 @@ impl App {
             brush as isize
         }
     }
+    fn tone(&self, id: i32) -> u32 {
+        let tone = match id {
+            NET => Some(self.result.net),
+            MAX_BUY => Some(self.result.max_buy),
+            PROFIT => self.result.profit,
+            _ => None,
+        };
+        match tone {
+            Some(t) if t < 0.0 => self.palette.bad,
+            Some(0.0) => self.palette.warn,
+            Some(_) if id == NET => self.palette.net,
+            _ => self.palette.text,
+        }
+    }
     unsafe fn draw_button(&self, d: &DRAWITEMSTRUCT) {
         unsafe {
             let id = d.CtlID as i32;
-            let active = self.selected(id);
             let p = self.palette;
-            let bg = if active { p.accent } else { p.field };
-            let fg = if active { p.accent_text } else { p.text };
-            let brush = CreateSolidBrush(bg);
+            let active = self.selected(id);
+            let is_theme = matches!(id, AUTO | LIGHT | DARK);
+            let bg = if active {
+                p.accent
+            } else if is_theme || id == RESET {
+                p.panel
+            } else {
+                p.field
+            };
+            let fg = if active {
+                p.accent_text
+            } else if is_theme {
+                p.muted
+            } else {
+                p.text
+            };
+            let base = p.panel;
+            let brush = CreateSolidBrush(base);
             FillRect(d.hDC, &d.rcItem, brush);
             DeleteObject(brush);
-            let border = CreateSolidBrush(if active { p.accent } else { p.line });
-            FrameRect(d.hDC, &d.rcItem, border);
-            DeleteObject(border);
+            let border = if d.itemState & ODS_FOCUS != 0 {
+                p.focus
+            } else if active {
+                p.accent
+            } else if is_theme {
+                p.panel
+            } else {
+                p.line
+            };
+            round(d.hDC, d.rcItem, bg, border, self.scale(10));
             let mut r = d.rcItem;
             if d.itemState & ODS_SELECTED != 0 {
                 r.left += 1;
                 r.top += 1;
             }
-            let mut label = w(&text(d.hwndItem));
-            SetBkMode(d.hDC, TRANSPARENT as i32);
-            SetTextColor(d.hDC, fg);
-            let old = SelectObject(d.hDC, self.fonts[1]);
-            DrawTextW(
-                d.hDC,
-                label.as_mut_ptr(),
-                -1,
-                &mut r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            SelectObject(d.hDC, old);
-            if d.itemState & ODS_FOCUS != 0 {
-                let mut r = d.rcItem;
-                InflateRect(&mut r, -3, -3);
-                DrawFocusRect(d.hDC, &r);
+            if id == MEDIA {
+                r.left += self.scale(13);
+                r.right -= self.scale(32);
+                draw_label(d.hDC, r, &text(d.hwndItem), self.fonts[4], fg, DT_LEFT);
+                let mut arrow = d.rcItem;
+                arrow.left = arrow.right - self.scale(30);
+                draw_label(d.hDC, arrow, "⌄", self.fonts[1], fg, DT_CENTER);
+            } else {
+                draw_label(
+                    d.hDC,
+                    r,
+                    &text(d.hwndItem),
+                    self.fonts[if is_theme { 0 } else { 1 }],
+                    fg,
+                    DT_CENTER,
+                );
             }
         }
     }
@@ -752,6 +1060,65 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             mm.ptMinTrackSize.y = r.bottom - r.top;
             return 0;
         }
+        // Popup menus can dispatch paint messages synchronously. Do not hold APP
+        // while the native menu message loop runs.
+        if msg == WM_COMMAND
+            && (wp & 0xffff) as i32 == MEDIA
+            && (wp >> 16) & 0xffff == BN_CLICKED as usize
+        {
+            shipping_menu(hwnd);
+            return 0;
+        }
+        if msg == WM_MEASUREITEM {
+            let m = &mut *(lp as *mut MEASUREITEMSTRUCT);
+            if m.CtlType == ODT_MENU
+                && let Some(p) = PAINT.with(|p| p.get())
+            {
+                m.itemWidth = 200 * p.dpi / 96;
+                m.itemHeight = 32 * p.dpi / 96;
+                return 1;
+            }
+        }
+        if msg == WM_DRAWITEM {
+            let d = &*(lp as *const DRAWITEMSTRUCT);
+            if d.CtlType == ODT_MENU
+                && let Some(p) = PAINT.with(|p| p.get())
+            {
+                let selected = d.itemState & ODS_SELECTED != 0;
+                let brush = CreateSolidBrush(if selected {
+                    p.palette.accent
+                } else {
+                    p.palette.field
+                });
+                FillRect(d.hDC, &d.rcItem, brush);
+                DeleteObject(brush);
+                let mut r = d.rcItem;
+                r.left += (12 * p.dpi / 96) as i32;
+                let label = if d.itemID == CUSTOM as u32 {
+                    "Custom"
+                } else {
+                    "USPS Media Mail"
+                };
+                draw_label(
+                    d.hDC,
+                    r,
+                    label,
+                    p.fonts[4],
+                    if selected {
+                        p.palette.accent_text
+                    } else {
+                        p.palette.text
+                    },
+                    DT_LEFT,
+                );
+                return 1;
+            }
+        }
+        if msg == WM_CTLCOLOREDIT
+            && let Some(result) = fallback_color(wp as HDC, lp as HWND, msg)
+        {
+            return result;
+        }
         let handled = APP.with(|state| {
             let Ok(mut b) = state.try_borrow_mut() else {
                 return None;
@@ -761,6 +1128,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 WM_COMMAND => {
                     let id = (wp & 0xffff) as i32;
                     let notification = (wp >> 16) & 0xffff;
+                    if (SELL..=TARGET).contains(&id)
+                        && (notification == EN_SETFOCUS as usize
+                            || notification == EN_KILLFOCUS as usize)
+                    {
+                        InvalidateRect(hwnd, null(), 1);
+                        return Some(0);
+                    }
                     if (SELL..=TARGET).contains(&id) && notification == EN_CHANGE as usize {
                         a.render();
                         return Some(0);
@@ -768,7 +1142,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     if notification == BN_CLICKED as usize {
                         match id {
                             MEDIA | CUSTOM => {
-                                a.custom = id == CUSTOM;
+                                a.set_shipping_mode(id == CUSTOM);
                                 a.render();
                             }
                             AUTO => a.set_theme(Theme::Auto, true),
@@ -844,7 +1218,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 _ => None,
             }
         });
-        handled.unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp))
+        handled.unwrap_or_else(|| {
+            if msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLOREDIT {
+                fallback_color(wp as HDC, lp as HWND, msg)
+                    .unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp))
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        })
     }
 }
 pub fn run() -> i32 {
@@ -906,7 +1287,7 @@ pub fn run() -> i32 {
                 (
                     a.handle(SELL),
                     a.handle(NET),
-                    a.handle(CUSTOM),
+                    a.handle(MEDIA),
                     a.handle(CUSTOM_COST),
                     a.handle(PROFIT),
                     a.handle(ROI),
@@ -917,12 +1298,44 @@ pub fn run() -> i32 {
                 calculator::calculate(&Inputs::default(), &RateData::bundled()).net,
             );
             let mut ok = text(net) == expected;
+            for theme in [Theme::Light, Theme::Dark] {
+                ok &= APP.with(|state| {
+                    let mut b = state.borrow_mut();
+                    let a = b.as_mut().unwrap();
+                    a.set_theme(theme, false);
+                    let dc = GetDC(sell);
+                    if dc.is_null() {
+                        return false;
+                    }
+                    let brush = SendMessageW(hwnd, WM_CTLCOLOREDIT, dc as usize, sell as isize);
+                    let good = brush == a.brushes[2] as isize
+                        && GetBkColor(dc) == a.palette.field
+                        && GetTextColor(dc) == a.palette.text;
+                    ReleaseDC(sell, dc);
+                    good
+                });
+            }
+            let count = APP.with(|s| s.borrow().as_ref().unwrap().controls.len());
+            let mut bounds = RECT::default();
+            GetWindowRect(hwnd, &mut bounds);
+            let dpi = GetDpiForWindow(hwnd).max(96);
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                (dpi | (dpi << 16)) as usize,
+                (&bounds as *const RECT) as isize,
+            );
+            ok &= APP.with(|s| s.borrow().as_ref().unwrap().controls.len() == count)
+                && text(net) == expected;
             SetWindowTextW(sell, w("100").as_ptr());
-            SendMessageW(custom, BM_CLICK, 0, 0);
+            SendMessageW(hwnd, WM_COMMAND, CUSTOM as usize, custom as isize);
             SetWindowTextW(shipping, w("5.22").as_ptr());
-            ok &= text(net) == "$77.48" && text(profit) == "N/A" && text(roi) == "N/A";
+            ok &= text(net) == "$77.48"
+                && text(profit) == "N/A"
+                && text(roi) == "N/A"
+                && IsWindowVisible(shipping) != 0;
             SendMessageW(reset, BM_CLICK, 0, 0);
-            ok &= text(net) == expected;
+            ok &= text(net) == expected && IsWindowVisible(shipping) == 0;
             if !ok {
                 DestroyWindow(hwnd);
                 APP.with(|a| a.borrow_mut().take());
