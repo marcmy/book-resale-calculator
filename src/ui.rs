@@ -14,10 +14,15 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
     System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Registry::*},
-    UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
+    UI::{
+        Controls::*,
+        HiDpi::*,
+        Input::KeyboardAndMouse::{GetFocus, VK_DOWN, VK_UP},
+        WindowsAndMessaging::*,
+    },
 };
-const W: i32 = 760;
-const H: i32 = 660;
+const W: i32 = 700;
+const H: i32 = 408;
 const SELL: i32 = 101;
 const MATERIALS: i32 = 102;
 const PERCENT: i32 = 103;
@@ -38,12 +43,10 @@ const MAX_BUY: i32 = 402;
 const TOTAL: i32 = 403;
 const PROFIT: i32 = 404;
 const ROI: i32 = 405;
-const REFERRAL: i32 = 406;
-const FIXED_OUT: i32 = 407;
-const MATERIALS_OUT: i32 = 408;
 const SHIPPING: i32 = 409;
 const DATE: i32 = 410;
-const CUSTOM_LABEL: i32 = 501;
+const WEIGHT_UP: i32 = 501;
+const WEIGHT_DOWN: i32 = 502;
 const CHECK_TIMER: usize = 1;
 const FETCH_TIMER: usize = 2;
 const COPY_TIMER: usize = 3;
@@ -175,7 +178,6 @@ enum Kind {
     Legend,
     Kicker,
     StatLabel,
-    WeightLabel,
     StatValue,
 }
 #[derive(Clone, Copy)]
@@ -209,24 +211,25 @@ struct App {
 }
 fn field_insets(id: i32) -> (i32, i32) {
     match id {
-        SELL | MATERIALS | FIXED | BUY | CUSTOM_COST => (37, 8),
-        PERCENT | WEIGHT | TARGET => (10, 29),
+        SELL | MATERIALS | FIXED | BUY | CUSTOM_COST => (34, 8),
+        WEIGHT => (9, 51),
+        PERCENT | TARGET => (10, 27),
         _ => (10, 8),
     }
 }
-fn field_boxes(custom: bool) -> [(i32, i32, i32, i32, i32, &'static str); 8] {
-    let shift = if custom { 68 } else { 0 };
+fn field_boxes() -> [(i32, i32, i32, i32, i32, &'static str); 8] {
     [
-        (SELL, 28, 203, 156, 38, "$"),
-        (MATERIALS, 196, 203, 150, 38, "$"),
-        (PERCENT, 28, 275, 156, 38, "%"),
-        (FIXED, 196, 275, 150, 38, "$"),
-        (WEIGHT, 28, 347, 96, 38, "lb"),
-        (BUY, 28, 419 + shift, 156, 38, "$"),
-        (TARGET, 196, 419 + shift, 150, 38, "%"),
-        (CUSTOM_COST, 28, 419, 318, 38, "$"),
+        (SELL, 28, 126, 152, 32, "$"),
+        (MATERIALS, 190, 126, 152, 32, "$"),
+        (PERCENT, 28, 184, 152, 32, "%"),
+        (FIXED, 190, 184, 152, 32, "$"),
+        (WEIGHT, 28, 242, 110, 32, "lb"),
+        (BUY, 28, 338, 152, 32, "$"),
+        (TARGET, 190, 338, 152, 32, "%"),
+        (CUSTOM_COST, 190, 280, 152, 32, "$"),
     ]
 }
+
 unsafe fn round(dc: HDC, r: RECT, fill: u32, border: u32, radius: i32) {
     unsafe {
         let brush = CreateSolidBrush(fill);
@@ -375,96 +378,101 @@ impl App {
                 smoke,
             };
             a.make_resources();
-            a.add(0, Kind::Title, "Book Resale Calculator", 16, 107, 505, 42)?;
-            a.add(0, Kind::Header, "Theme", 526, 42, 57, 22)?;
-            a.add(AUTO, Kind::Button, "Auto", 584, 34, 50, 32)?;
-            a.add(LIGHT, Kind::Button, "Light", 638, 34, 50, 32)?;
-            a.add(DARK, Kind::Button, "Dark", 692, 34, 48, 32)?;
-            a.add(0, Kind::RateLabel, "USPS Media Mail", 603, 91, 133, 20)?;
-            a.add(DATE, Kind::RateValue, "", 603, 112, 133, 22)?;
-            a.add(0, Kind::Legend, "INPUTS", 35, 150, 58, 19)?;
+            a.add(0, Kind::Title, "Book Resale Calculator", 16, 13, 410, 34)?;
+            a.add(0, Kind::Header, "Theme", 442, 22, 57, 20)?;
+            a.add(AUTO, Kind::Button, "Auto", 500, 15, 50, 32)?;
+            a.add(LIGHT, Kind::Button, "Light", 554, 15, 50, 32)?;
+            a.add(DARK, Kind::Button, "Dark", 608, 15, 56, 32)?;
+            a.add(0, Kind::RateLabel, "USPS Media Mail", 18, 54, 120, 20)?;
+            a.add(DATE, Kind::RateValue, "", 143, 54, 112, 20)?;
+            a.add(0, Kind::Legend, "INPUTS", 29, 78, 58, 18)?;
             for (id, label, initial, x, y, width) in [
-                (SELL, "Asking Price", "100.00", 28, 181, 156),
-                (MATERIALS, "Shipping Materials", "0.50", 196, 181, 150),
-                (PERCENT, "Referral Fee", "15", 28, 253, 156),
-                (FIXED, "Variable Closing Fee", "1.80", 196, 253, 150),
-                (WEIGHT, "Billable Weight", "1", 28, 325, 96),
-                (BUY, "Buy Cost", "", 28, 397, 156),
-                (TARGET, "Target ROI", "100", 196, 397, 150),
+                (SELL, "Asking Price", "100.00", 28, 106, 152),
+                (MATERIALS, "Shipping Materials", "0.50", 190, 106, 152),
+                (PERCENT, "Referral Fee", "15", 28, 164, 152),
+                (FIXED, "Variable Closing Fee", "1.80", 190, 164, 152),
+                (WEIGHT, "Billable Weight", "1", 28, 222, 110),
             ] {
-                a.add(
-                    0,
-                    if id == WEIGHT {
-                        Kind::WeightLabel
-                    } else {
-                        Kind::Label
-                    },
-                    label,
-                    x,
-                    y,
-                    width.max(if id == WEIGHT { 100 } else { 0 }),
-                    20,
-                )?;
+                a.add(0, Kind::Label, label, x, y, width, 19)?;
                 let (left, right) = field_insets(id);
                 a.add(
                     id,
                     Kind::Edit,
                     initial,
                     x + left,
-                    y + 31,
+                    y + 25,
                     width - left - right,
-                    24,
+                    22,
                 )?;
             }
-            a.add(0, Kind::Label, "Shipping Method", 132, 325, 214, 20)?;
-            a.add(MEDIA, Kind::Button, "USPS Media Mail", 132, 347, 214, 38)?;
             a.add(
-                CUSTOM_LABEL,
-                Kind::Label,
-                "Custom shipping",
-                28,
-                397,
-                318,
-                20,
+                WEIGHT_UP,
+                Kind::Button,
+                "Increase billable weight",
+                114,
+                242,
+                22,
+                16,
             )?;
-            a.add(CUSTOM_COST, Kind::Edit, "0", 65, 428, 273, 24)?;
+            a.add(
+                WEIGHT_DOWN,
+                Kind::Button,
+                "Decrease billable weight",
+                114,
+                258,
+                22,
+                16,
+            )?;
+            a.add(0, Kind::Label, "Shipping Method", 146, 222, 196, 19)?;
+            a.add(MEDIA, Kind::Button, "USPS Media Mail", 146, 242, 196, 32)?;
+            a.add(0, Kind::Heading, "Shipping cost", 28, 283, 150, 26)?;
+            a.add(SHIPPING, Kind::Value, "", 190, 283, 152, 26)?;
+            a.add(CUSTOM_COST, Kind::Edit, "0", 227, 285, 107, 22)?;
+            for (id, label, initial, x) in [
+                (BUY, "Buy Cost", "", 28),
+                (TARGET, "Target ROI", "100", 190),
+            ] {
+                a.add(0, Kind::Label, label, x, 318, 152, 19)?;
+                let (left, right) = field_insets(id);
+                a.add(
+                    id,
+                    Kind::Edit,
+                    initial,
+                    x + left,
+                    343,
+                    152 - left - right,
+                    22,
+                )?;
+            }
             SendMessageW(
                 a.handle(BUY),
                 EM_SETCUEBANNER,
                 0,
                 w("0.00").as_ptr() as isize,
             );
+            a.add(0, Kind::Legend, "RESULTS", 377, 78, 72, 18)?;
             a.add(
                 0,
                 Kind::Kicker,
                 "After fees and shipping",
-                380,
-                182,
-                195,
-                22,
+                376,
+                106,
+                290,
+                20,
             )?;
-            a.add(0, Kind::Heading, "Net before book cost", 380, 218, 195, 24)?;
-            a.add(NET, Kind::Net, "", 568, 175, 164, 61)?;
+            a.add(0, Kind::Heading, "Net before book cost", 376, 131, 290, 22)?;
+            a.add(NET, Kind::Net, "", 376, 151, 296, 43)?;
             for (id, label, x, y) in [
-                (MAX_BUY, "Max buy at target ROI", 390, 276),
-                (TOTAL, "Total fees and costs", 570, 276),
-                (PROFIT, "Profit after buy cost", 390, 354),
-                (ROI, "ROI after buy cost", 570, 354),
+                (MAX_BUY, "Max buy at target ROI", 384, 213),
+                (TOTAL, "Total fees and costs", 535, 213),
+                (PROFIT, "Profit after buy cost", 384, 283),
+                (ROI, "ROI after buy cost", 535, 283),
             ] {
-                a.add(0, Kind::StatLabel, label, x, y, 155, 20)?;
-                a.add(id, Kind::StatValue, "", x, y + 25, 155, 29)?;
+                a.add(0, Kind::StatLabel, label, x, y, 139, 19)?;
+                a.add(id, Kind::StatValue, "", x, y + 22, 139, 26)?;
             }
-            for (id, label, y) in [
-                (REFERRAL, "Referral Fee", 435),
-                (FIXED_OUT, "Variable Closing Fee", 475),
-                (MATERIALS_OUT, "Shipping Materials", 515),
-                (SHIPPING, "Shipping cost", 555),
-            ] {
-                a.add(0, Kind::Heading, label, 390, y, 205, 24)?;
-                a.add(id, Kind::Value, "", 594, y, 127, 24)?;
-            }
-            a.add(COPY, Kind::Button, "Copy summary", 380, 594, 264, 40)?;
-            a.add(RESET, Kind::Button, "Reset", 654, 594, 78, 40)?;
+            a.add(COPY, Kind::Button, "Copy summary", 376, 348, 209, 32)?;
+            a.add(RESET, Kind::Button, "Reset", 594, 348, 78, 32)?;
 
             a.set_shipping_mode(false);
             a.render();
@@ -556,10 +564,10 @@ impl App {
             for (idx, (size, weight)) in [
                 (14, 700),
                 (16, 700),
-                (30, 700),
-                (44, 800),
+                (26, 700),
+                (36, 800),
                 (16, 400),
-                (19, 700),
+                (18, 700),
                 (13, 700),
             ]
             .into_iter()
@@ -605,11 +613,7 @@ impl App {
                 Kind::Title => 2,
                 Kind::Heading | Kind::Value | Kind::RateValue => 1,
                 Kind::StatValue => 5,
-                Kind::StatLabel
-                | Kind::RateLabel
-                | Kind::Legend
-                | Kind::Header
-                | Kind::WeightLabel => 6,
+                Kind::StatLabel | Kind::RateLabel | Kind::Legend | Kind::Header => 6,
                 Kind::Kicker => 4,
                 Kind::Net => 3,
                 Kind::Edit => 4,
@@ -629,20 +633,7 @@ impl App {
                     c.handle,
                     null_mut(),
                     self.ox + self.scale(c.x),
-                    self.oy
-                        + self.scale(
-                            c.y + if self.custom
-                                && c.x < 360
-                                && c.y >= 397
-                                && c.y <= 452
-                                && c.id != CUSTOM_LABEL
-                                && c.id != CUSTOM_COST
-                            {
-                                68
-                            } else {
-                                0
-                            },
-                        ),
+                    self.oy + self.scale(c.y),
                     self.scale(c.w),
                     self.scale(c.h),
                     SWP_NOZORDER | SWP_NOACTIVATE,
@@ -694,9 +685,6 @@ impl App {
                     .unwrap_or_else(|| "N/A".into()),
             );
             self.put(ROI, &calculator::percent(r.roi));
-            self.put(REFERRAL, &calculator::money(r.referral));
-            self.put(FIXED_OUT, &calculator::money(r.fixed));
-            self.put(MATERIALS_OUT, &calculator::money(r.materials));
             self.put(SHIPPING, &calculator::money(r.shipping));
             self.put(DATE, &self.rates.display_date());
             self.put(
@@ -716,10 +704,27 @@ impl App {
     unsafe fn set_shipping_mode(&mut self, custom: bool) {
         unsafe {
             self.custom = custom;
-            for id in [CUSTOM_LABEL, CUSTOM_COST] {
-                ShowWindow(self.handle(id), if custom { SW_SHOW } else { SW_HIDE });
-            }
+            ShowWindow(
+                self.handle(CUSTOM_COST),
+                if custom { SW_SHOW } else { SW_HIDE },
+            );
+            ShowWindow(
+                self.handle(SHIPPING),
+                if custom { SW_HIDE } else { SW_SHOW },
+            );
             self.layout();
+        }
+    }
+    unsafe fn step_weight(&mut self, up: bool) {
+        unsafe {
+            let current = calculator::calculate(&self.inputs(), &self.rates).weight;
+            let next = if up {
+                current.saturating_add(1).min(self.rates.rates.len())
+            } else {
+                current.saturating_sub(1)
+            };
+            self.put(WEIGHT, &next.to_string());
+            self.render();
         }
     }
     unsafe fn reset(&mut self) {
@@ -834,41 +839,46 @@ impl App {
             FillRect(dc, &r, self.brushes[0]);
             let p = self.palette;
             let radius = self.scale(12);
+            round(dc, self.rect(16, 86, 338, 301), p.panel, p.line, radius);
+            round(dc, self.rect(364, 86, 320, 306), p.panel, p.line, radius);
+            round(dc, self.rect(432, 10, 238, 42), p.panel, p.line, radius);
             round(
                 dc,
-                self.rect(16, 158, 342, if self.custom { 380 } else { 312 }),
-                p.panel,
-                p.line,
-                radius,
+                self.rect(16, 52, 242, 24),
+                p.stamp,
+                p.stamp,
+                self.scale(8),
             );
-            round(dc, self.rect(368, 150, 376, 498), p.panel, p.line, radius);
-            round(dc, self.rect(516, 28, 228, 44), p.panel, p.line, radius);
-            round(dc, self.rect(594, 78, 150, 60), p.stamp, p.line, radius);
-            for (x, y) in [(380, 264), (560, 264), (380, 342), (560, 342)] {
-                round(dc, self.rect(x, y, 170, 69), p.stat, p.line, radius);
-            }
-            round(dc, self.rect(380, 423, 352, 160), p.panel, p.line, radius);
-            for y in [251, 463, 503, 543] {
-                let rect = self.rect(380, y, 352, 1);
-                let brush = CreateSolidBrush(p.line);
-                FillRect(dc, &rect, brush);
-                DeleteObject(brush);
+            for (x, y) in [(376, 203), (527, 203), (376, 273), (527, 273)] {
+                round(dc, self.rect(x, y, 145, 62), p.stat, p.line, radius);
             }
             let focus = GetFocus();
-            for (id, x, y, width, height, unit) in field_boxes(self.custom) {
+            for (id, x, y, width, height, unit) in field_boxes() {
                 if id == CUSTOM_COST && !self.custom {
                     continue;
                 }
                 let border = if focus == self.handle(id) {
                     p.focus
                 } else {
-                    p.line
+                    p.field
                 };
-                round(dc, self.rect(x, y, width, height), p.field, border, radius);
-                let unit_x = if unit == "$" { x + 3 } else { x + width - 30 };
+                round(
+                    dc,
+                    self.rect(x, y, width, height),
+                    p.field,
+                    border,
+                    self.scale(10),
+                );
+                let unit_x = if unit == "$" {
+                    x + 2
+                } else if id == WEIGHT {
+                    x + width - 51
+                } else {
+                    x + width - 27
+                };
                 draw_label(
                     dc,
-                    self.rect(unit_x, y, 28, height),
+                    self.rect(unit_x, y, 25, height),
                     unit,
                     self.fonts[1],
                     p.muted,
@@ -877,6 +887,7 @@ impl App {
             }
         }
     }
+
     unsafe fn color(&self, dc: HDC, child: HWND) -> LRESULT {
         unsafe {
             let c = self.controls.iter().find(|c| c.handle == child);
@@ -897,11 +908,7 @@ impl App {
                 Some(c) => {
                     let fg = if matches!(
                         c.kind,
-                        Kind::Label
-                            | Kind::WeightLabel
-                            | Kind::Legend
-                            | Kind::Header
-                            | Kind::Heading
+                        Kind::Label | Kind::Legend | Kind::Header | Kind::Heading
                     ) {
                         p.muted
                     } else {
@@ -935,6 +942,34 @@ impl App {
         unsafe {
             let id = d.CtlID as i32;
             let p = self.palette;
+            if id == WEIGHT_UP || id == WEIGHT_DOWN {
+                let bg = if d.itemState & ODS_SELECTED != 0 {
+                    p.line
+                } else {
+                    p.field
+                };
+                let brush = CreateSolidBrush(bg);
+                FillRect(d.hDC, &d.rcItem, brush);
+                DeleteObject(brush);
+                if d.itemState & ODS_FOCUS != 0 {
+                    let brush = CreateSolidBrush(p.focus);
+                    FrameRect(d.hDC, &d.rcItem, brush);
+                    DeleteObject(brush);
+                }
+                draw_label(
+                    d.hDC,
+                    d.rcItem,
+                    if id == WEIGHT_UP {
+                        "\u{25b4}"
+                    } else {
+                        "\u{25be}"
+                    },
+                    self.fonts[6],
+                    p.muted,
+                    DT_CENTER,
+                );
+                return;
+            }
             let active = self.selected(id);
             let is_theme = matches!(id, AUTO | LIGHT | DARK);
             let bg = if active {
@@ -964,7 +999,17 @@ impl App {
             } else {
                 p.line
             };
-            round(d.hDC, d.rcItem, bg, border, self.scale(10));
+            round(
+                d.hDC,
+                d.rcItem,
+                bg,
+                if id == MEDIA && d.itemState & ODS_FOCUS == 0 {
+                    p.field
+                } else {
+                    border
+                },
+                self.scale(10),
+            );
             let mut r = d.rcItem;
             if d.itemState & ODS_SELECTED != 0 {
                 r.left += 1;
@@ -1157,6 +1202,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                                 a.put(COPY, label);
                                 SetTimer(hwnd, COPY_TIMER, 1200, None);
                             }
+                            WEIGHT_UP | WEIGHT_DOWN => a.step_weight(id == WEIGHT_UP),
                             RESET => a.reset(),
                             _ => return None,
                         }
@@ -1327,15 +1373,44 @@ pub fn run() -> i32 {
             );
             ok &= APP.with(|s| s.borrow().as_ref().unwrap().controls.len() == count)
                 && text(net) == expected;
+            let (weight, up, down, shipping_value) = APP.with(|s| {
+                let s = s.borrow();
+                let a = s.as_ref().unwrap();
+                (
+                    a.handle(WEIGHT),
+                    a.handle(WEIGHT_UP),
+                    a.handle(WEIGHT_DOWN),
+                    a.handle(SHIPPING),
+                )
+            });
+            let bundled = RateData::bundled();
+            ok &= text(shipping_value) == calculator::money(bundled.rates[0]);
+            SendMessageW(up, BM_CLICK, 0, 0);
+            ok &=
+                text(weight) == "2" && text(shipping_value) == calculator::money(bundled.rates[1]);
+            SendMessageW(down, BM_CLICK, 0, 0);
+            ok &= text(weight) == "1" && text(net) == expected;
+            SetWindowTextW(weight, w("2.1").as_ptr());
+            ok &= text(shipping_value) == calculator::money(bundled.rates[2]);
+            SendMessageW(up, BM_CLICK, 0, 0);
+            ok &= text(weight) == "4";
+            SetWindowTextW(weight, w("70").as_ptr());
+            SendMessageW(up, BM_CLICK, 0, 0);
+            ok &= text(weight) == "70";
+            SendMessageW(reset, BM_CLICK, 0, 0);
+            ok &= text(weight) == "1" && text(net) == expected;
             SetWindowTextW(sell, w("100").as_ptr());
             SendMessageW(hwnd, WM_COMMAND, CUSTOM as usize, custom as isize);
             SetWindowTextW(shipping, w("5.22").as_ptr());
             ok &= text(net) == "$77.48"
                 && text(profit) == "N/A"
                 && text(roi) == "N/A"
-                && IsWindowVisible(shipping) != 0;
+                && IsWindowVisible(shipping) != 0
+                && IsWindowVisible(shipping_value) == 0;
             SendMessageW(reset, BM_CLICK, 0, 0);
-            ok &= text(net) == expected && IsWindowVisible(shipping) == 0;
+            ok &= text(net) == expected
+                && IsWindowVisible(shipping) == 0
+                && IsWindowVisible(shipping_value) != 0;
             if !ok {
                 DestroyWindow(hwnd);
                 APP.with(|a| a.borrow_mut().take());
@@ -1355,6 +1430,22 @@ pub fn run() -> i32 {
             let n = GetMessageW(&mut msg, null_mut(), 0, 0);
             if n <= 0 {
                 break if n < 0 { 1 } else { msg.wParam as i32 };
+            }
+            if msg.message == WM_KEYDOWN
+                && GetDlgCtrlID(msg.hwnd) == WEIGHT
+                && (msg.wParam == VK_UP as usize || msg.wParam == VK_DOWN as usize)
+            {
+                SendMessageW(
+                    hwnd,
+                    WM_COMMAND,
+                    if msg.wParam == VK_UP as usize {
+                        WEIGHT_UP
+                    } else {
+                        WEIGHT_DOWN
+                    } as usize,
+                    0,
+                );
+                continue;
             }
             if IsDialogMessageW(hwnd, &msg) == 0 {
                 TranslateMessage(&msg);
