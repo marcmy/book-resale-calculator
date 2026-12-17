@@ -877,7 +877,7 @@ impl App {
                 FillRect(dc, &self.rect(388, y, 272, 1), divider);
             }
             DeleteObject(divider);
-            round(dc, self.rect(28, 278, 314, 36), p.stamp, p.stamp, radius);
+            round(dc, self.rect(28, 278, 314, 36), p.stat, p.stat, radius);
             let focus = GetFocus();
             for (id, x, y, width, height, unit) in field_boxes() {
                 if id == CUSTOM_COST && !self.custom {
@@ -922,15 +922,18 @@ impl App {
                 Some(c) if matches!(c.kind, Kind::Edit) => (p.text, p.field, self.brushes[2]),
                 Some(c) if matches!(c.kind, Kind::Title) => (p.text, p.bg, self.brushes[0]),
                 Some(c) if matches!(c.kind, Kind::RateLabel) => (p.muted, p.stamp, self.brushes[4]),
-                Some(c) if matches!(c.kind, Kind::NetLabel | Kind::Heading) => {
-                    (p.text, p.stamp, self.brushes[4])
-                }
-                Some(c) if matches!(c.kind, Kind::Value) => (p.net, p.stamp, self.brushes[4]),
+                Some(c) if matches!(c.kind, Kind::NetLabel) => (p.text, p.stamp, self.brushes[4]),
+
                 Some(c) if matches!(c.kind, Kind::RateValue | Kind::Net) => {
                     (self.tone(c.id), p.stamp, self.brushes[4])
                 }
-                Some(c) if matches!(c.kind, Kind::StatLabel | Kind::StatValue) => {
-                    let fg = if matches!(c.kind, Kind::StatLabel) {
+                Some(c)
+                    if matches!(
+                        c.kind,
+                        Kind::StatLabel | Kind::StatValue | Kind::Heading | Kind::Value
+                    ) =>
+                {
+                    let fg = if matches!(c.kind, Kind::StatLabel | Kind::Heading) {
                         p.muted
                     } else {
                         self.tone(c.id)
