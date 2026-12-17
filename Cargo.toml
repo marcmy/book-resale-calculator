@@ -2,8 +2,10 @@
 name = "book-resale-calculator"
 version = "2.0.0-alpha.2"
 edition = "2024"
+rust-version = "1.88"
 description = "Native Windows book resale calculator"
 authors = ["marcmy"]
+publish = false
 repository = "https://github.com/marcmy/book-resale-calculator"
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -166,7 +166,8 @@ pub fn load(dir: Option<&Path>) -> (RateData, i64) {
     }
     for path in paths {
         if let Some(c) = Cache::read(&path)
-            && c.data.date() >= data.date()
+            && (c.data.date() > data.date()
+                || (c.data.date() == data.date() && c.checked_ms().unwrap_or(0) >= checked))
         {
             checked = c.checked_ms().unwrap_or(0);
             data = c.data;
@@ -175,9 +176,7 @@ pub fn load(dir: Option<&Path>) -> (RateData, i64) {
     (data, checked)
 }
 pub fn due(now: i64, checked: i64) -> bool {
-    checked <= 0
-        || checked > now.saturating_add(CHECK_INTERVAL_MS)
-        || now.saturating_sub(checked) >= CHECK_INTERVAL_MS
+    checked <= 0 || checked > now || now.saturating_sub(checked) >= CHECK_INTERVAL_MS
 }
 #[cfg(windows)]
 pub fn fetch() -> io::Result<RateData> {
@@ -360,6 +359,6 @@ mod tests {
         assert!(due(n, 0));
         assert!(!due(n, n - 1));
         assert!(due(n, n - CHECK_INTERVAL_MS));
-        assert!(due(n, n + CHECK_INTERVAL_MS + 1));
+        assert!(due(n, n + 1));
     }
 }

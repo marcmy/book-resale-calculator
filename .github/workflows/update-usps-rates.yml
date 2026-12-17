@@ -3,14 +3,22 @@ name: Update USPS rates
 on:
   workflow_dispatch:
   schedule:
-    - cron: "23 12 * * 1"
+    - cron: "23 12 * * *"
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: update-usps-rates
+  cancel-in-progress: false
 
 jobs:
   update-media-mail-rates:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,7 +33,11 @@ jobs:
       - name: Update Media Mail rates
         run: node scripts/update-usps-media-mail-rates.js
 
+      - name: Validate generated rates and browser calculations
+        run: node scripts/check-calculator.js
+
       - name: Commit changed rates
+        id: commit
         run: |
           if git diff --quiet -- rates.js rates.json; then
             echo "No USPS Media Mail rate changes."
@@ -37,3 +49,13 @@ jobs:
           git add rates.js rates.json
           git commit -m "Update USPS Media Mail rates"
           git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # GITHUB_TOKEN pushes do not trigger push workflows. Dispatch the rolling
+      # release explicitly so the download contains the updated offline table.
+      - name: Rebuild portable release
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run build-release.yml --ref main -f release=true

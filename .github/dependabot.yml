@@ -9,6 +9,15 @@ updates:
     open-pull-requests-limit: 100
     cooldown:
       default-days: 7
+    groups:
+      windows-bindings:
+        patterns:
+          - "windows"
+          - "windows-*"
+      serde:
+        patterns:
+          - "serde"
+          - "serde_*"
 
   - package-ecosystem: "github-actions"
     directory: "/"

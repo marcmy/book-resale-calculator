@@ -374,6 +374,7 @@
     RATE_DATA: MEDIA_MAIL_RATE_DATA,
     MEDIA_MAIL_RATES: MEDIA_MAIL_RATES,
     calculate: calculate,
+    buildSummary: buildSummary,
     getBillablePounds: getBillablePounds,
     getMediaMailCost: getMediaMailCost,
     setRateData: setRateData

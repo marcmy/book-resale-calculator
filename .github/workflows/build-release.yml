@@ -14,6 +14,10 @@ on:
       - ".github/workflows/build-release.yml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - ".cargo/**"
+      - "tests/**"
+      - "scripts/parity-fixtures.js"
+      - "scripts/verify-portable.ps1"
       - "build.rs"
       - "src/**"
       - "scripts/update-usps-media-mail-rates.js"
@@ -41,12 +45,15 @@ jobs:
   build-windows:
     name: Build portable Windows executable
     runs-on: windows-latest
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -54,7 +61,7 @@ jobs:
           node-version: 24
 
       - name: Install stable Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
 
       - name: Determine package version
         id: meta
@@ -81,15 +88,24 @@ jobs:
       - name: Run native calculator tests
         run: cargo +stable test --locked
 
+      - name: Verify minimum supported Rust
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.88.0 check --locked --all-targets
+
+      - name: Check browser/native calculation parity
+        run: cargo +stable test --locked --test browser_parity -- --ignored
+
       - name: Build portable Windows executable
         shell: pwsh
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          cargo +stable build --release --locked
+          cargo +stable build --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/book-resale-calculator.exe "dist/BookResaleCalculator-$env:VERSION-Windows-x64.exe"
+          Copy-Item target/x86_64-pc-windows-msvc/release/book-resale-calculator.exe "dist/BookResaleCalculator-$env:VERSION-Windows-x64.exe"
 
       - name: Verify and checksum portable executable
         shell: pwsh
@@ -104,6 +120,7 @@ jobs:
             throw "The build produced an installer instead of a portable executable: $($exe.Name)"
           }
 
+          ./scripts/verify-portable.ps1 -Path $exe.FullName
           $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($exe.Name)" | Set-Content -Path "$($exe.FullName).sha256" -Encoding ascii
           Write-Host "Portable executable: $($exe.FullName)"
@@ -114,7 +131,11 @@ jobs:
         run: |
           $exe = Get-ChildItem -Path dist -File -Filter *.exe | Select-Object -First 1
           $env:BRC_SMOKE_TEST = "1"
-          $process = Start-Process -FilePath $exe.FullName -PassThru -Wait
+          $process = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $process.WaitForExit(30000)) {
+            $process.Kill()
+            throw "Portable executable smoke test timed out."
+          }
           if ($process.ExitCode -ne 0) {
             throw "Portable executable smoke test failed with exit code $($process.ExitCode)."
           }
@@ -131,6 +152,7 @@ jobs:
   release:
     name: Publish GitHub release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: build-windows
     if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release)) }}
     permissions:
@@ -139,6 +161,7 @@ jobs:
       - name: Download portable Windows artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: Book-Resale-Calculator-portable-${{ needs.build-windows.outputs.version }}
           path: release-assets
 
       - name: Create or update release
@@ -187,6 +210,12 @@ jobs:
 
           printf 'Release assets:\n'
           printf '  %s\n' "${assets[@]}"
+
+          # Require exactly the expected EXE and checksum, then verify before publishing.
+          exe="BookResaleCalculator-$VERSION-Windows-x64.exe"
+          [[ -f "release-assets/$exe" && -f "release-assets/$exe.sha256" ]]
+          [[ "${#assets[@]}" -eq 2 ]]
+          (cd release-assets && sha256sum -c "$exe.sha256")
 
           title="Book Resale Calculator $TAG"
           notes="Portable Windows release for Book Resale Calculator $VERSION. No installation is required: download the EXE and run it. Built from $GITHUB_SHA."

@@ -51,6 +51,21 @@ async function main() {
   const ratesJavaScriptPath = path.join(__dirname, "..", "rates.js");
   const ratesJsonText = fs.readFileSync(ratesJsonPath, "utf8");
   const rateData = JSON.parse(ratesJsonText);
+  updater.validateRates(rateData.rates);
+  assert.strictEqual(updater.dateKey("October 4, 2026"), "2026-10-04");
+  assert.throws(() => updater.dateKey("February 30, 2026"), /Invalid USPS effective date/);
+  assert.throws(() => updater.validateRates(rateData.rates.slice(0,-1)), /Expected 70/);
+  for (const bad of [0, NaN, Infinity, 1000, 4.393]) {
+    const rates = rateData.rates.slice(); rates[0]=bad;
+    assert.throws(() => updater.validateRates(rates), /Invalid USPS/);
+  }
+  const decreasing = rateData.rates.slice(); decreasing[1]=decreasing[0]-0.01;
+  assert.throws(() => updater.validateRates(decreasing), /Invalid USPS/);
+  const rows = rateData.rates.map((rate,i) => "<tr><td>"+(i+1)+"</td><td><span>$"+rate.toFixed(2)+"</span></td></tr>");
+  const table = body => '<div id="_c059"><h3>Media Mail</h3>'+body+'<h3>Library Mail</h3>';
+  assert.deepStrictEqual(updater.extractRetailMediaMailRates(table(rows.join(""))),rateData.rates);
+  assert.throws(() => updater.extractRetailMediaMailRates(table(rows.slice(0,-1).join(""))), /Missing Media Mail/);
+  assert.throws(() => updater.extractRetailMediaMailRates(table(rows.join("")+rows[0])), /duplicate Media Mail/);
 
   assert.deepStrictEqual(rateData, calculator.RATE_DATA);
   assert.strictEqual(normalizeLineEndings("first\r\nsecond\r\n"), "first\nsecond\n");

@@ -1,5 +1,5 @@
 use crate::rates::RateData;
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct Inputs {
     pub sell: String,
     pub percent: String,
