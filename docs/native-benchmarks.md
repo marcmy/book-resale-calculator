@@ -4,7 +4,7 @@ Measured on marcmy's Windows PC (Ryzen 7 5800X), on December 16, 2026. The nativ
 
 | Metric | Electron (alpha.1) | Native (alpha.2) |
 | --- | ---: | ---: |
-| Portable executable bytes | 110,842,486 | 567,296 |
+| Portable executable bytes | 110,842,486 | 568,832 |
 | Portable executable size (MiB) | 105.71 | 0.54 |
 | Startup, median of 5 | Not measured | 79.3 ms |
 | Total working set, median of 5 | Not measured | 14.75 MiB |

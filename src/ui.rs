@@ -134,7 +134,7 @@ impl Palette {
                 text: rgb(244, 246, 243),
                 muted: rgb(174, 184, 173),
                 accent: rgb(82, 183, 136),
-                accent_text: rgb(255, 255, 255),
+                accent_text: rgb(8, 34, 24),
                 stat: rgb(23, 26, 23),
                 stamp: rgb(37, 50, 37),
                 net: rgb(148, 210, 189),
@@ -175,8 +175,8 @@ enum Kind {
     Header,
     RateLabel,
     RateValue,
-    Legend,
-    Kicker,
+
+    NetLabel,
     StatLabel,
     StatValue,
 }
@@ -379,13 +379,13 @@ impl App {
             };
             a.make_resources();
             a.add(0, Kind::Title, "Book Resale Calculator", 16, 13, 410, 34)?;
-            a.add(0, Kind::Header, "Theme", 442, 22, 57, 20)?;
-            a.add(AUTO, Kind::Button, "Auto", 500, 15, 50, 32)?;
-            a.add(LIGHT, Kind::Button, "Light", 554, 15, 50, 32)?;
-            a.add(DARK, Kind::Button, "Dark", 608, 15, 56, 32)?;
-            a.add(0, Kind::RateLabel, "USPS Media Mail", 18, 54, 120, 20)?;
-            a.add(DATE, Kind::RateValue, "", 143, 54, 112, 20)?;
-            a.add(0, Kind::Legend, "INPUTS", 29, 78, 58, 18)?;
+            a.add(0, Kind::Header, "Theme", 456, 29, 57, 20)?;
+            a.add(AUTO, Kind::Button, "Auto", 514, 22, 50, 32)?;
+            a.add(LIGHT, Kind::Button, "Light", 568, 22, 50, 32)?;
+            a.add(DARK, Kind::Button, "Dark", 622, 22, 56, 32)?;
+            a.add(0, Kind::RateLabel, "USPS Media Mail rates", 24, 52, 143, 20)?;
+            a.add(DATE, Kind::RateValue, "", 168, 52, 94, 20)?;
+
             for (id, label, initial, x, y, width) in [
                 (SELL, "Asking Price", "100.00", 28, 106, 152),
                 (MATERIALS, "Shipping Materials", "0.50", 190, 106, 152),
@@ -450,30 +450,19 @@ impl App {
                 0,
                 w("0.00").as_ptr() as isize,
             );
-            a.add(0, Kind::Legend, "RESULTS", 377, 78, 72, 18)?;
-            a.add(
-                0,
-                Kind::Kicker,
-                "After fees and shipping",
-                376,
-                106,
-                290,
-                20,
-            )?;
-            a.add(0, Kind::Heading, "Net before book cost", 376, 131, 290, 22)?;
-            a.add(NET, Kind::Net, "", 376, 151, 296, 43)?;
-            for (id, label, x, y) in [
-                (MAX_BUY, "Max buy at target ROI", 384, 213),
-                (TOTAL, "Total fees and costs", 535, 213),
-                (PROFIT, "Profit after buy cost", 384, 283),
-                (ROI, "ROI after buy cost", 535, 283),
+            a.add(0, Kind::NetLabel, "Net before book cost", 388, 111, 144, 42)?;
+            a.add(NET, Kind::Net, "", 532, 111, 128, 42)?;
+            for (id, label, y) in [
+                (TOTAL, "Total fees and costs", 172),
+                (MAX_BUY, "Max buy at target ROI", 213),
+                (PROFIT, "Profit after buy cost", 254),
+                (ROI, "ROI after buy cost", 295),
             ] {
-                a.add(0, Kind::StatLabel, label, x, y, 139, 19)?;
-                a.add(id, Kind::StatValue, "", x, y + 22, 139, 26)?;
+                a.add(0, Kind::StatLabel, label, 388, y, 157, 40)?;
+                a.add(id, Kind::StatValue, "", 545, y, 115, 40)?;
             }
-            a.add(COPY, Kind::Button, "Copy summary", 376, 348, 209, 32)?;
-            a.add(RESET, Kind::Button, "Reset", 594, 348, 78, 32)?;
-
+            a.add(COPY, Kind::Button, "Copy summary", 376, 346, 204, 34)?;
+            a.add(RESET, Kind::Button, "Reset", 588, 346, 84, 34)?;
             a.set_shipping_mode(false);
             a.render();
             a.apply_title_theme();
@@ -503,9 +492,9 @@ impl App {
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
                     0,
                 ),
-                Kind::Value | Kind::Net | Kind::RateValue | Kind::RateLabel => {
-                    ("STATIC", WS_CHILD | WS_VISIBLE | 0x80 | 2, 0)
-                }
+                Kind::StatValue | Kind::Net => ("STATIC", WS_CHILD | WS_VISIBLE | 0x200 | 2, 0),
+                Kind::NetLabel | Kind::StatLabel => ("STATIC", WS_CHILD | WS_VISIBLE | 0x200, 0),
+                Kind::Value | Kind::RateValue => ("STATIC", WS_CHILD | WS_VISIBLE | 0x80 | 2, 0),
                 _ => ("STATIC", WS_CHILD | WS_VISIBLE | 0x80, 0),
             };
             let hwnd = CreateWindowExW(
@@ -565,7 +554,7 @@ impl App {
                 (14, 700),
                 (16, 700),
                 (26, 700),
-                (36, 800),
+                (30, 700),
                 (16, 400),
                 (18, 700),
                 (13, 700),
@@ -613,8 +602,8 @@ impl App {
                 Kind::Title => 2,
                 Kind::Heading | Kind::Value | Kind::RateValue => 1,
                 Kind::StatValue => 5,
-                Kind::StatLabel | Kind::RateLabel | Kind::Legend | Kind::Header => 6,
-                Kind::Kicker => 4,
+                Kind::RateLabel | Kind::Header => 6,
+                Kind::NetLabel => 0,
                 Kind::Net => 3,
                 Kind::Edit => 4,
                 _ => 0,
@@ -671,6 +660,36 @@ impl App {
             }
         }
     }
+    // Use the widest available font that fits each formatted amount.
+    unsafe fn fit_amounts(&self) {
+        unsafe {
+            let dc = GetDC(self.hwnd);
+            if dc.is_null() {
+                return;
+            }
+            for c in &self.controls {
+                let choices: &[usize] = match c.kind {
+                    Kind::Net => &[3, 5, 1, 0, 6],
+                    Kind::StatValue => &[5, 1, 0, 6],
+                    _ => continue,
+                };
+                let value = w(&text(c.handle));
+                for &idx in choices {
+                    let old = SelectObject(dc, self.fonts[idx]);
+                    let mut size = SIZE::default();
+                    GetTextExtentPoint32W(dc, value.as_ptr(), (value.len() - 1) as i32, &mut size);
+                    SelectObject(dc, old);
+                    if size.cx <= self.scale(c.w) - 2 || idx == 6 {
+                        if SendMessageW(c.handle, WM_GETFONT, 0, 0) != self.fonts[idx] as isize {
+                            SendMessageW(c.handle, WM_SETFONT, self.fonts[idx] as usize, 1);
+                        }
+                        break;
+                    }
+                }
+            }
+            ReleaseDC(self.hwnd, dc);
+        }
+    }
     unsafe fn render(&mut self) {
         unsafe {
             self.result = calculator::calculate(&self.inputs(), &self.rates);
@@ -686,6 +705,7 @@ impl App {
             );
             self.put(ROI, &calculator::percent(r.roi));
             self.put(SHIPPING, &calculator::money(r.shipping));
+            self.fit_amounts();
             self.put(DATE, &self.rates.display_date());
             self.put(
                 MEDIA,
@@ -764,6 +784,7 @@ impl App {
                 self.set_font(c.handle, c.kind);
                 InvalidateRect(c.handle, null(), 1);
             }
+            self.fit_amounts();
             self.apply_title_theme();
             InvalidateRect(self.hwnd, null(), 1);
         }
@@ -839,19 +860,23 @@ impl App {
             FillRect(dc, &r, self.brushes[0]);
             let p = self.palette;
             let radius = self.scale(12);
-            round(dc, self.rect(16, 86, 338, 301), p.panel, p.line, radius);
+            round(dc, self.rect(16, 86, 338, 306), p.panel, p.line, radius);
             round(dc, self.rect(364, 86, 320, 306), p.panel, p.line, radius);
-            round(dc, self.rect(432, 10, 238, 42), p.panel, p.line, radius);
+            round(dc, self.rect(446, 17, 238, 42), p.panel, p.line, radius);
             round(
                 dc,
-                self.rect(16, 52, 242, 24),
+                self.rect(16, 49, 256, 26),
                 p.stamp,
                 p.stamp,
                 self.scale(8),
             );
-            for (x, y) in [(376, 203), (527, 203), (376, 273), (527, 273)] {
-                round(dc, self.rect(x, y, 145, 62), p.stat, p.line, radius);
+            round(dc, self.rect(376, 98, 296, 68), p.stamp, p.stamp, radius);
+            round(dc, self.rect(376, 172, 296, 163), p.stat, p.stat, radius);
+            let divider = CreateSolidBrush(p.line);
+            for y in [212, 253, 294] {
+                FillRect(dc, &self.rect(388, y, 272, 1), divider);
             }
+            DeleteObject(divider);
             let focus = GetFocus();
             for (id, x, y, width, height, unit) in field_boxes() {
                 if id == CUSTOM_COST && !self.custom {
@@ -896,7 +921,10 @@ impl App {
                 Some(c) if matches!(c.kind, Kind::Edit) => (p.text, p.field, self.brushes[2]),
                 Some(c) if matches!(c.kind, Kind::Title) => (p.text, p.bg, self.brushes[0]),
                 Some(c) if matches!(c.kind, Kind::RateLabel) => (p.muted, p.stamp, self.brushes[4]),
-                Some(c) if matches!(c.kind, Kind::RateValue) => (p.net, p.stamp, self.brushes[4]),
+                Some(c) if matches!(c.kind, Kind::NetLabel) => (p.text, p.stamp, self.brushes[4]),
+                Some(c) if matches!(c.kind, Kind::RateValue | Kind::Net) => {
+                    (self.tone(c.id), p.stamp, self.brushes[4])
+                }
                 Some(c) if matches!(c.kind, Kind::StatLabel | Kind::StatValue) => {
                     let fg = if matches!(c.kind, Kind::StatLabel) {
                         p.muted
@@ -906,10 +934,7 @@ impl App {
                     (fg, p.stat, self.brushes[3])
                 }
                 Some(c) => {
-                    let fg = if matches!(
-                        c.kind,
-                        Kind::Label | Kind::Legend | Kind::Header | Kind::Heading
-                    ) {
+                    let fg = if matches!(c.kind, Kind::Label | Kind::Header | Kind::Heading) {
                         p.muted
                     } else {
                         self.tone(c.id)
@@ -1220,6 +1245,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     for c in &a.controls {
                         a.set_font(c.handle, c.kind);
                     }
+                    a.fit_amounts();
                     let r = &*(lp as *const RECT);
                     SetWindowPos(
                         hwnd,
