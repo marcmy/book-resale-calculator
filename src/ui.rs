@@ -169,14 +169,14 @@ enum Kind {
     Heading,
     Label,
     Value,
-    Net,
+    HighlightedValue,
     Edit,
     Button,
     Header,
     RateLabel,
     RateValue,
 
-    NetLabel,
+    HighlightedLabel,
     StatLabel,
     StatValue,
 }
@@ -450,16 +450,20 @@ impl App {
                 0,
                 w("0.00").as_ptr() as isize,
             );
-            a.add(0, Kind::NetLabel, "Net before book cost", 388, 111, 144, 42)?;
-            a.add(NET, Kind::Net, "", 532, 111, 128, 42)?;
             for (id, label, y) in [
-                (TOTAL, "Total fees and costs", 172),
-                (MAX_BUY, "Max buy at target ROI", 213),
-                (PROFIT, "Profit after buy cost", 254),
-                (ROI, "ROI after buy cost", 295),
+                (NET, "Net before buy cost", 98),
+                (TOTAL, "Total fees before buy cost", 139),
+                (MAX_BUY, "Max buy at target ROI", 180),
             ] {
-                a.add(0, Kind::StatLabel, label, 388, y, 157, 40)?;
-                a.add(id, Kind::StatValue, "", 545, y, 115, 40)?;
+                a.add(0, Kind::StatLabel, label, 388, y, 180, 41)?;
+                a.add(id, Kind::StatValue, "", 568, y, 92, 41)?;
+            }
+            for (id, label, y) in [
+                (PROFIT, "Profit after buy cost", 228),
+                (ROI, "ROI after buy cost", 281),
+            ] {
+                a.add(0, Kind::HighlightedLabel, label, 388, y, 140, 53)?;
+                a.add(id, Kind::HighlightedValue, "", 528, y, 132, 53)?;
             }
             a.add(COPY, Kind::Button, "Copy summary", 376, 346, 204, 34)?;
             a.add(RESET, Kind::Button, "Reset", 588, 346, 84, 34)?;
@@ -492,8 +496,12 @@ impl App {
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
                     0,
                 ),
-                Kind::StatValue | Kind::Net => ("STATIC", WS_CHILD | WS_VISIBLE | 0x200 | 2, 0),
-                Kind::NetLabel | Kind::StatLabel => ("STATIC", WS_CHILD | WS_VISIBLE | 0x200, 0),
+                Kind::StatValue | Kind::HighlightedValue => {
+                    ("STATIC", WS_CHILD | WS_VISIBLE | 0x200 | 2, 0)
+                }
+                Kind::HighlightedLabel | Kind::StatLabel => {
+                    ("STATIC", WS_CHILD | WS_VISIBLE | 0x200, 0)
+                }
                 Kind::Value | Kind::RateValue => ("STATIC", WS_CHILD | WS_VISIBLE | 0x80 | 2, 0),
                 _ => ("STATIC", WS_CHILD | WS_VISIBLE | 0x80, 0),
             };
@@ -603,8 +611,8 @@ impl App {
                 Kind::Heading | Kind::Value | Kind::RateValue => 1,
                 Kind::StatValue => 5,
                 Kind::RateLabel | Kind::Header => 6,
-                Kind::NetLabel => 0,
-                Kind::Net => 3,
+                Kind::HighlightedLabel => 0,
+                Kind::HighlightedValue => 3,
                 Kind::Edit => 4,
                 _ => 0,
             };
@@ -669,7 +677,8 @@ impl App {
             }
             for c in &self.controls {
                 let choices: &[usize] = match c.kind {
-                    Kind::Net => &[3, 5, 1, 0, 6],
+                    Kind::HighlightedValue if text(c.handle) == "N/A" => &[5, 1, 0, 6],
+                    Kind::HighlightedValue => &[3, 2, 5, 1, 0, 6],
                     Kind::StatValue => &[5, 1, 0, 6],
                     _ => continue,
                 };
@@ -716,7 +725,7 @@ impl App {
                 },
             );
 
-            for id in [NET, MAX_BUY, PROFIT, MEDIA] {
+            for id in [NET, MAX_BUY, PROFIT, ROI, MEDIA] {
                 InvalidateRect(self.handle(id), null(), 1);
             }
         }
@@ -870,10 +879,10 @@ impl App {
                 p.stamp,
                 self.scale(8),
             );
-            round(dc, self.rect(376, 98, 296, 68), p.stamp, p.stamp, radius);
-            round(dc, self.rect(376, 172, 296, 163), p.stat, p.stat, radius);
+            round(dc, self.rect(376, 98, 296, 123), p.stat, p.stat, radius);
+            round(dc, self.rect(376, 228, 296, 106), p.stamp, p.stamp, radius);
             let divider = CreateSolidBrush(p.line);
-            for y in [212, 253, 294] {
+            for y in [138, 179, 280] {
                 FillRect(dc, &self.rect(388, y, 272, 1), divider);
             }
             DeleteObject(divider);
@@ -922,9 +931,11 @@ impl App {
                 Some(c) if matches!(c.kind, Kind::Edit) => (p.text, p.field, self.brushes[2]),
                 Some(c) if matches!(c.kind, Kind::Title) => (p.text, p.bg, self.brushes[0]),
                 Some(c) if matches!(c.kind, Kind::RateLabel) => (p.muted, p.stamp, self.brushes[4]),
-                Some(c) if matches!(c.kind, Kind::NetLabel) => (p.text, p.stamp, self.brushes[4]),
+                Some(c) if matches!(c.kind, Kind::HighlightedLabel) => {
+                    (p.text, p.stamp, self.brushes[4])
+                }
 
-                Some(c) if matches!(c.kind, Kind::RateValue | Kind::Net) => {
+                Some(c) if matches!(c.kind, Kind::RateValue | Kind::HighlightedValue) => {
                     (self.tone(c.id), p.stamp, self.brushes[4])
                 }
                 Some(c)
@@ -961,12 +972,14 @@ impl App {
             NET => Some(self.result.net),
             MAX_BUY => Some(self.result.max_buy),
             PROFIT => self.result.profit,
+            ROI => self.result.roi,
             _ => None,
         };
         match tone {
             Some(t) if t < 0.0 => self.palette.bad,
             Some(0.0) => self.palette.warn,
-            Some(_) if id == NET => self.palette.net,
+            Some(_) if matches!(id, PROFIT | ROI) => self.palette.net,
+            None if matches!(id, PROFIT | ROI) => self.palette.muted,
             _ => self.palette.text,
         }
     }
