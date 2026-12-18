@@ -147,7 +147,7 @@ pub fn percent(value: Option<f64>) -> String {
 impl ResultData {
     pub fn summary(&self) -> String {
         format!(
-            "Asking Price: {}\nReferral Fee: {}\nVariable Closing Fee: {}\nShipping Materials: {}\nShipping: {} ({} lb billable)\nTotal fees and costs: {}\nNet before book cost: {}\nMax buy at target ROI: {}\nProfit after buy cost: {}\nROI after buy cost: {}",
+            "Asking Price: {}\nReferral Fee: {}\nVariable Closing Fee: {}\nShipping Materials: {}\nShipping: {} ({} lb billable)\nTotal fees before buy cost: {}\nNet before buy cost: {}\nMax buy at target ROI: {}\nProfit after buy cost: {}\nROI after buy cost: {}",
             money(self.sell),
             money(self.referral),
             money(self.fixed),

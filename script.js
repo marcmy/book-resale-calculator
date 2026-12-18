@@ -277,8 +277,8 @@
       "Variable Closing Fee: " + money(result.fixedFee),
       "Shipping Materials: " + money(result.materialsFee),
       "Shipping: " + money(result.shippingCost) + " (" + result.billablePounds + " lb billable)",
-      "Total fees and costs: " + money(result.totalCosts),
-      "Net before book cost: " + money(result.netBeforeBookCost),
+      "Total fees before buy cost: " + money(result.totalCosts),
+      "Net before buy cost: " + money(result.netBeforeBookCost),
       "Max buy at target ROI: " + money(result.targetBuyPrice),
       "Profit after buy cost: " + profitText,
       "ROI after buy cost: " + percent(result.roi)
